@@ -3,6 +3,7 @@ using DigitalPreservation.Common.Model.ToolOutput.Siegfried;
 using DigitalPreservation.Common.Model.Transit;
 using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
 using DigitalPreservation.Utils;
+using Microsoft.Extensions.Logging;
 using Storage.Repository.Common;
 using System.Text.RegularExpressions;
 using File = DigitalPreservation.Common.Model.ToolOutput.Siegfried.File;
@@ -20,21 +21,29 @@ public class MetadataReader : IMetadataReader
     private SiegfriedOutput? siegfriedSiegfriedOutput;
     private SiegfriedOutput? brunnhildeSiegfriedOutput;
     private List<VirusModel> infectedFiles = [];
+    // Whether ClamAV's log shows a scan that actually ran (issue #507). Until it does, no file gets a
+    // virus check: a file absent from the list of hits is clean only if something looked.
+    private bool clamScanRan;
+    // Paths ClamAV reported it couldn't scan ("<path>: <reason> ERROR"): the files at or under them
+    // are recorded as not scanned, never as clean or infected.
+    private readonly List<ClamError> clamErrors = [];
+    private readonly ILogger? logger;
     private List<ExifModel> exifMetadataList = [];
     
     private readonly Dictionary<string, List<Metadata>> metadataByFiles =  new();
 
-    public static async Task<MetadataReader> Create(IStorage storage, Uri rootUri)
+    public static async Task<MetadataReader> Create(IStorage storage, Uri rootUri, ILogger? logger = null)
     {
-        var reader = new MetadataReader(storage, rootUri);
+        var reader = new MetadataReader(storage, rootUri, logger);
         await reader.FindMetadata();
         return reader;
     }
 
-    private MetadataReader(IStorage storage, Uri rootUri)
+    private MetadataReader(IStorage storage, Uri rootUri, ILogger? logger)
     {
         this.storage = storage;
         this.rootUri = rootUri;
+        this.logger = logger;
         workingRootUri = rootUri;
     }
 
@@ -204,8 +213,13 @@ public class MetadataReader : IMetadataReader
             ? brunnhildeAVResult.Value.LastModified
             : default);
 
-        if (brunnhildeAVResult.Success)
+        // Only when the log shows ClamAV actually scanned (issue #507): every file not among its hits
+        // is recorded as clean, so a log with no scan in it - ClamAV missing, or with no signatures to
+        // scan with - would otherwise pass everything.
+        if (brunnhildeAVResult.Success && clamScanRan)
             AddVirusScanMetadata(brunnhildeFiles, brunnhildeCommonPrefix, brunnhildeSiegfriedCommonParent, "ClamAv", virusScanTimestamp, virusDefinition);
+        else if (brunnhildeAVResult.Success)
+            logger?.LogWarning("ClamAV's log in {Root} shows no completed scan, so no file gets a virus check from it", rootUri);
 
         exifMetadataList = await GetExifOutputForAllFiles();
 
@@ -298,12 +312,17 @@ public class MetadataReader : IMetadataReader
 
             var localPath = filename.RemoveStart(siegfriedFilesCommonParent).RemoveStart("/"); // check this!
 
+            // A file ClamAV couldn't reach - itself, or a folder it is in - was not scanned: neither
+            // clean nor infected (issue #507). Matched on the absolute paths both tools report.
+            var error = clamErrors.FirstOrDefault(e => filename != null && IsAtOrUnder(filename, e.Path));
+
             var metadataList = GetMetadataList(localPath!);
             metadataList.Add(new VirusScanMetadata
             {
                 Source = source,
                 HasVirus = false,
-                VirusFound = string.Empty,
+                NotScanned = error != null,
+                VirusFound = error?.Message ?? string.Empty,
                 Timestamp = timestamp,
                 VirusDefinition = virusDefinition
             });
@@ -390,9 +409,13 @@ public class MetadataReader : IMetadataReader
     private async Task<List<VirusModel>> ReadInfectedFilePaths(Stream stream)
     {
         var result = await GetClamScanOutput(stream);
+        clamScanRan = ScanRan(result);
+        clamErrors.AddRange(result.Hits.Select(PathError).OfType<ClamError>());
         var model = new List<VirusModel>();
 
-        foreach (var fileVirus in result.Hits)
+        // Only a detection is a hit (issue #507): ClamAV also writes "<path>: <reason> ERROR" for
+        // what it couldn't scan, and warnings, which are not infections.
+        foreach (var fileVirus in result.Hits.Where(line => line.TrimEnd().EndsWith(" FOUND", StringComparison.Ordinal)))
         {
             var virusStringSplit = fileVirus.Split(':');
             model.Add(new VirusModel
@@ -415,6 +438,73 @@ public class MetadataReader : IMetadataReader
         var result = ConvertClamResultStringToJson(txt);
         return result;
     }
+
+    /// <summary>
+    /// Whether a ClamAV log (Brunnhilde's viruscheck-log.txt) shows a scan that actually ran: it has
+    /// a scan summary with an <c>Infected files</c> count, which clamscan and clamdscan both write
+    /// after scanning, and does not say it scanned with no signatures (<c>Known viruses: 0</c>).
+    /// A log with no summary is what Brunnhilde leaves when ClamAV is missing or fails to start
+    /// (issue #507).
+    /// </summary>
+    public static bool ScanRan(string clamLog) => ScanRan(ConvertClamResultStringToJson(clamLog));
+
+    private static bool ScanRan(ClamScanResult result)
+    {
+        string? Value(string name) => result.Summary
+            .Select(line => line.Split(':', 2))
+            .Where(parts => parts.Length == 2 && parts[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
+            .Select(parts => parts[1].Trim())
+            .FirstOrDefault();
+
+        if (Value("Infected files") is null)
+        {
+            return false;
+        }
+        var knownViruses = Value("Known viruses");
+        if (knownViruses is not null && !(long.TryParse(knownViruses, out var count) && count > 0))
+        {
+            return false;
+        }
+        // clamdscan writes a summary with "Infected files: 0" even when it never reached clamd - clamd
+        // down, or its socket left behind by a crash; the only sign is "Total errors". Errors that name
+        // a path only make those paths unscanned; any error that names none means nothing was scanned.
+        var pathErrors = result.Hits.Count(line => PathError(line) != null);
+        var unattributedErrors = result.Hits.Count(line =>
+            PathError(line) == null && line.Contains("ERROR", StringComparison.Ordinal));
+        var totalErrors = long.TryParse(Value("Total errors"), out var total) ? total : 0;
+        return unattributedErrors == 0 && totalErrors <= pathErrors;
+    }
+
+    /// <summary>
+    /// What a ClamAV log says it couldn't scan: each "&lt;path&gt;: &lt;reason&gt; ERROR" line, as the
+    /// pipeline reports it (issue #507). Empty for a log with none.
+    /// </summary>
+    public static IReadOnlyList<ClamError> ScanErrors(string clamLog) =>
+        ConvertClamResultStringToJson(clamLog).Hits.Select(PathError).OfType<ClamError>().ToList();
+
+    private static ClamError? PathError(string line)
+    {
+        var text = line.TrimEnd();
+        if (!text.EndsWith(" ERROR", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        var colon = text.IndexOf(": ", StringComparison.Ordinal);
+        if (colon <= 0)
+        {
+            return null;
+        }
+        var path = text[..colon];
+        // An absolute path, as ClamAV reports one: "/..." or "C:\...". "ERROR: Could not connect to
+        // clamd ..." and the like name no path.
+        var isPath = path.StartsWith('/') || (path.Length > 2 && char.IsLetter(path[0]) && path[1] == ':' && path[2] is '\\' or '/');
+        return isPath ? new ClamError(path.TrimEnd('/', '\\'), text[(colon + 1)..]) : null;
+    }
+
+    private static bool IsAtOrUnder(string filename, string path) =>
+        filename == path
+        || filename.StartsWith(path + "/", StringComparison.Ordinal)
+        || filename.StartsWith(path + "\\", StringComparison.Ordinal);
 
     public static ClamScanResult ConvertClamResultStringToJson(string clamResultStr)
     {
@@ -551,6 +641,8 @@ public class MetadataReader : IMetadataReader
                 engineVersion = summaryStringSplit[1];
         }
 
+        // Unchanged in form (spacing included): METS written from it is compared with it again. A log
+        // without these values has no scan in it, so nothing is recorded with this (issue #507).
         return $"ClamAV {engineVersion} Known viruses {knownViruses} ";
     }
 
@@ -831,6 +923,9 @@ public class ClamScanResult
     public required List<string> Hits { get; set; }
     public required List<string> Summary { get; set; }
 }
+
+/// <summary>A path ClamAV reported it couldn't scan, and why (issue #507).</summary>
+public sealed record ClamError(string Path, string Message);
 
 public class VirusModel
 {

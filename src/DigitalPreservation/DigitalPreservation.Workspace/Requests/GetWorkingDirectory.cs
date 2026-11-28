@@ -2,6 +2,7 @@
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
 using MediatR;
+using Microsoft.Extensions.Logging;
 using Storage.Repository.Common;
 
 namespace DigitalPreservation.Workspace.Requests;
@@ -14,13 +15,13 @@ public class GetWorkingDirectory(Uri rootUri, bool readFromS3, bool writeToStora
     public DateTime? LastModified { get; } = lastModified;
 }
 
-public class ReadS3Handler(IStorage storage) : IRequestHandler<GetWorkingDirectory, Result<WorkingDirectory?>>
+public class ReadS3Handler(IStorage storage, ILogger<ReadS3Handler>? logger = null) : IRequestHandler<GetWorkingDirectory, Result<WorkingDirectory?>>
 {
     public async Task<Result<WorkingDirectory?>> Handle(GetWorkingDirectory request, CancellationToken cancellationToken)
     {
         if (request.ReadFromS3)
         {
-            var metadataReader = await MetadataReader.Create(storage, request.RootUri);
+            var metadataReader = await MetadataReader.Create(storage, request.RootUri, logger);
             var fromScratch = await storage.GenerateDepositFileSystem(
                request.RootUri, request.WriteToStorage, metadataReader.Decorate, cancellationToken);
             return fromScratch;
@@ -30,7 +31,7 @@ public class ReadS3Handler(IStorage storage) : IRequestHandler<GetWorkingDirecto
         {
             if (request.LastModified.HasValue && fromJson.Value.Modified < request.LastModified)
             {
-                var metadataReader = await MetadataReader.Create(storage, request.RootUri);
+                var metadataReader = await MetadataReader.Create(storage, request.RootUri, logger);
                 var fromScratch = await storage.GenerateDepositFileSystem(
                     request.RootUri, true, metadataReader.Decorate, cancellationToken);
                 return fromScratch;
@@ -39,7 +40,7 @@ public class ReadS3Handler(IStorage storage) : IRequestHandler<GetWorkingDirecto
         }
         if (fromJson.ErrorCode == ErrorCodes.NotFound && request.WriteToStorage)
         {
-            var metadataReader = await MetadataReader.Create(storage, request.RootUri);
+            var metadataReader = await MetadataReader.Create(storage, request.RootUri, logger);
             var fromScratch = await storage.GenerateDepositFileSystem(
                 request.RootUri, true, metadataReader.Decorate, cancellationToken);
             return fromScratch;
