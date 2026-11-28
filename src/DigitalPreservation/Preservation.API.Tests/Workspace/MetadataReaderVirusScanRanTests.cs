@@ -23,6 +23,7 @@ public class MetadataReaderVirusScanRanTests
         """
         filename,filesize,modified,errors,sha256,namespace,id,format,version,mime,class,basis,warning
         /packing/bc-1/objects/a.txt,12,2026-11-27T08:00:00Z,,abc123,pronom,x-fmt/111,Plain Text File,,text/plain,Text,extension match txt,
+        /packing/bc-1/objects/private/b.txt,12,2026-11-27T08:00:00Z,,def456,pronom,x-fmt/111,Plain Text File,,text/plain,Text,extension match txt,
         """;
 
     private const string ClamscanLog =
@@ -46,10 +47,34 @@ public class MetadataReaderVirusScanRanTests
         End Date:   2026:11:27 08:58:15
         """;
 
-    // What Brunnhilde leaves when ClamAV isn't there: its error, no summary.
+    // What Brunnhilde leaves when ClamAV isn't there: it tees ClamAV's stdout (empty) and appends
+    // the date, so the log is just that line.
     private const string NoClamAvLog =
         """
-        /bin/sh: 1: clamscan: not found
+        Date scanned: 2026-11-27 08:58:15.671696
+        """;
+
+    // clamdscan through the shim when clamd isn't there - not running, or killed with its socket file
+    // left behind: the summary still says "Infected files: 0"; only "Total errors" gives it away.
+    // (Captured from ClamAV 1.5.4, stdout only.)
+    private const string DeadClamdLog =
+        """
+        ----------- SCAN SUMMARY -----------
+        Infected files: 0
+        Total errors: 1
+        Time: 0.001 sec (0 m 0 s)
+        Start Date: 2026:11:28 08:58:15
+        End Date:   2026:11:28 08:58:15
+        """;
+
+    // A folder clamd couldn't read: the error names it, so only the files in it are unscanned.
+    private const string UnreadableFolderLog =
+        """
+        /packing/bc-1/objects/private: File path check failure: Permission denied. ERROR
+        ----------- SCAN SUMMARY -----------
+        Infected files: 0
+        Total errors: 1
+        Time: 0.004 sec (0 m 0 s)
         """;
 
     private const string NoSignaturesLog =
@@ -77,19 +102,39 @@ public class MetadataReaderVirusScanRanTests
     [Theory]
     [InlineData(NoClamAvLog)]
     [InlineData(NoSignaturesLog)]
+    [InlineData(DeadClamdLog)]
     [InlineData("")]
     public async Task Without_A_Scan_No_File_Is_Recorded_As_Checked(string log)
     {
         var reader = await MetadataReader.Create(FakeDepositStorage(log), Root);
 
         ScansFor(reader, "objects/a.txt").Should().BeEmpty("nothing was scanned, so nothing is clean");
+        ScansFor(reader, "objects/private/b.txt").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Files_In_A_Folder_ClamAV_Could_Not_Read_Are_Not_Scanned_And_The_Rest_Are_Clean()
+    {
+        var reader = await MetadataReader.Create(FakeDepositStorage(UnreadableFolderLog), Root);
+
+        var unread = ScansFor(reader, "objects/private/b.txt").Should().ContainSingle().Subject;
+        unread.NotScanned.Should().BeTrue();
+        unread.HasVirus.Should().BeFalse("an error is not a detection");
+        unread.VirusFound.Should().Contain("Permission denied");
+
+        var clean = ScansFor(reader, "objects/a.txt").Should().ContainSingle().Subject;
+        clean.NotScanned.Should().BeFalse();
+        clean.HasVirus.Should().BeFalse();
     }
 
     [Theory]
     [InlineData(ClamscanLog, true)]
     [InlineData(ClamdscanShortLog, true)]
+    [InlineData(UnreadableFolderLog, true)]                      // it ran; that folder is unscanned
     [InlineData(NoClamAvLog, false)]
     [InlineData(NoSignaturesLog, false)]
+    [InlineData(DeadClamdLog, false)]
+    [InlineData("ERROR: Could not connect to clamd on LocalSocket /var/run/clamav/clamd.sock: Connection refused\n----------- SCAN SUMMARY -----------\nInfected files: 0", false)]
     [InlineData("", false)]
     public void ScanRan_Reads_The_Summary(string log, bool ran)
     {

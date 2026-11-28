@@ -1129,8 +1129,10 @@ public class ProcessPipelineJobHandler(
 
         var checksum = Checksum.Sha256FromFile(fi);
 
+        // A failure, not a skip (issue #507): skipping the ClamAV log would leave the METS with no
+        // virus check while the run reported success.
         if (string.IsNullOrEmpty(checksum))
-            return (null, false, false);
+            return (Result.FailNotNull<SingleFileUploadResult>(ErrorCodes.UnknownError, $"Could not compute a checksum for {filePath}"), false, false);
 
         var stream = GetFileStream(filePath);
         var result = await UploadFileToBucketDeposit(request, stream, filePath, contextPath, checksum, bagitFile);
@@ -1368,15 +1370,25 @@ public class ProcessPipelineJobHandler(
     /// </summary>
     internal static string? VirusCheckProblem(string clamLogPath)
     {
+        // "This run": a file can still carry a virus check from an earlier run, which is left alone.
+        const string check = "Check that ClamAV is installed, that clamd is running, and that it has its signature database.";
         if (!File.Exists(clamLogPath))
         {
-            return "the virus check didn't run: ClamAV left no log, so no file has a virus check recorded. " +
-                   "Check that ClamAV is installed and has its signature database.";
+            return $"the virus check didn't run: ClamAV left no log, so this run recorded no virus check. {check}";
         }
-        return MetadataReader.ScanRan(File.ReadAllText(clamLogPath))
-            ? null
-            : "the virus check didn't run: ClamAV's log has no scan in it, so no file has a virus check recorded. " +
-              "Check that ClamAV is installed and has its signature database.";
+        var log = File.ReadAllText(clamLogPath);
+        if (!MetadataReader.ScanRan(log))
+        {
+            return $"the virus check didn't run: ClamAV's log shows no completed scan, so this run recorded no virus check. {check}";
+        }
+        var errors = MetadataReader.ScanErrors(log);
+        if (errors.Count > 0)
+        {
+            var first = errors[0];
+            return $"ClamAV couldn't scan {errors.Count} path(s), so files there are recorded as not scanned: " +
+                   $"{first.Path} ({first.Message.Trim()}){(errors.Count > 1 ? " and others" : "")}.";
+        }
+        return null;
     }
 
     private async Task<string> GetVirusDefinition()

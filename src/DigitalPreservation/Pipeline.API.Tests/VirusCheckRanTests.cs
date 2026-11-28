@@ -38,14 +38,36 @@ public sealed class VirusCheckRanTests : IDisposable
         ProcessPipelineJobHandler.VirusCheckProblem(LogPath).Should().Contain("didn't run").And.Contain("no log");
     }
 
+    [Fact]
+    public void A_Folder_ClamAV_Could_Not_Read_Is_A_Problem_That_Names_It()
+    {
+        File.WriteAllText(LogPath, """
+            /deposit/objects/private: File path check failure: Permission denied. ERROR
+            ----------- SCAN SUMMARY -----------
+            Infected files: 0
+            Total errors: 1
+            """);
+
+        ProcessPipelineJobHandler.VirusCheckProblem(LogPath).Should()
+            .Contain("couldn't scan 1 path").And.Contain("/deposit/objects/private").And.Contain("Permission denied");
+    }
+
+    [Fact]
+    public void A_Problem_Speaks_For_This_Run_Only()
+    {
+        // An earlier run's virus check is left in the METS, so "no file has a virus check" would be untrue.
+        ProcessPipelineJobHandler.VirusCheckProblem(LogPath).Should().Contain("this run recorded no virus check");
+    }
+
     [Theory]
-    [InlineData("/bin/sh: 1: clamscan: not found")]
+    [InlineData("Date scanned: 2026-11-27 08:58:15.671696")]
+    [InlineData("----------- SCAN SUMMARY -----------\nInfected files: 0\nTotal errors: 1")]   // clamd unreachable
     [InlineData("----------- SCAN SUMMARY -----------\nKnown viruses: 0\nEngine version: 1.5.5\nInfected files: 0")]
     [InlineData("")]
     public void A_Log_With_No_Scan_In_It_Means_No_Virus_Check(string log)
     {
         File.WriteAllText(LogPath, log);
 
-        ProcessPipelineJobHandler.VirusCheckProblem(LogPath).Should().Contain("didn't run").And.Contain("no scan");
+        ProcessPipelineJobHandler.VirusCheckProblem(LogPath).Should().Contain("didn't run").And.Contain("no completed scan");
     }
 }
