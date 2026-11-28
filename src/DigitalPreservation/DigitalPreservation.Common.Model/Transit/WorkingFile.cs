@@ -203,20 +203,33 @@ public class WorkingFile : WorkingBase
     /// </summary>
     public EffectiveExtent? GetEffectiveExtent()
     {
-        var measured = GetExtentMetadata();
+        var measured = GetMeasuredExtent();
         var entered = EnteredExtent;
-        var duration = measured?.Duration ?? entered?.Duration;
-        var width = measured?.PixelWidth ?? entered?.PixelWidth;
-        var height = measured?.PixelHeight ?? entered?.PixelHeight;
+        var duration = measured.Duration ?? Positive(entered?.Duration);
+        var width = measured.PixelWidth ?? Positive(entered?.PixelWidth);
+        var height = measured.PixelHeight ?? Positive(entered?.PixelHeight);
         if (duration is null && width is null && height is null)
         {
             return null;
         }
         return new EffectiveExtent(duration, width, height,
-            DurationEntered: measured?.Duration is null && entered?.Duration is not null,
-            PixelWidthEntered: measured?.PixelWidth is null && entered?.PixelWidth is not null,
-            PixelHeightEntered: measured?.PixelHeight is null && entered?.PixelHeight is not null);
+            DurationEntered: measured.Duration is null && duration is not null,
+            PixelWidthEntered: measured.PixelWidth is null && width is not null,
+            PixelHeightEntered: measured.PixelHeight is null && height is not null);
     }
+
+    /// <summary>
+    /// What tools measured, each value only if positive: a tool reporting a duration or size of 0
+    /// hasn't measured anything a person could not do better (issue #508).
+    /// </summary>
+    public (double? Duration, int? PixelWidth, int? PixelHeight) GetMeasuredExtent()
+    {
+        var measured = GetExtentMetadata();
+        return (Positive(measured?.Duration), Positive(measured?.PixelWidth), Positive(measured?.PixelHeight));
+    }
+
+    private static double? Positive(double? value) => value is > 0 ? value : null;
+    private static int? Positive(int? value) => value is > 0 ? value : null;
 
     public ExtentMetadata? GetExtentMetadata()
     {

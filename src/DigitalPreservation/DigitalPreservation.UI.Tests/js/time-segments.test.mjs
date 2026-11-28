@@ -43,6 +43,19 @@ test('no times, or a file that is not time-based, means nothing to warn about', 
     assert.equal(timeSegmentWarning({ beginTime: 0, endTime: 600 }, undefined), null);
 });
 
+test('a part that ends before it begins is warned about', () => {
+    assert.equal(timeSegmentWarning({ beginTime: 600, endTime: 300 }, tape), 'Ends before it begins');
+});
+
+test('durations that tools disagree about cannot be checked against', () => {
+    assert.match(timeSegmentWarning({ beginTime: 0, endTime: 600 }, { conflict: true }), /disagree/);
+    assert.match(fileDurationNote({ conflict: true }), /disagree/);
+});
+
+test('times are shown to the nearest second', () => {
+    assert.equal(fileDurationNote({ duration: 2640.6, entered: false }), 'The file is 44:01 long.');
+});
+
 test('the segment editor says how long the file is', () => {
     assert.equal(fileDurationNote(tape), 'The file is 44:01 long.');
     assert.equal(fileDurationNote({ duration: 3723, entered: true }), 'The file is 1:02:03 long (entered by hand).');

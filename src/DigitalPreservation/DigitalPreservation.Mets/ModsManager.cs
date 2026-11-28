@@ -109,12 +109,18 @@ public static class ModsManager
         ];
         foreach (var description in modsDefinition.PhysicalDescription.ToList())
         {
-            foreach (var extent in description.Extent.Where(e => e.Supplied == Yes.Yes && ours.Contains(e.Unit)).ToList())
+            var mine = description.Extent.Where(e => e.Supplied == Yes.Yes && ours.Contains(e.Unit)).ToList();
+            if (mine.Count == 0)
+            {
+                continue;   // someone else's physicalDescription: left exactly as it is
+            }
+            foreach (var extent in mine)
             {
                 description.Extent.Remove(extent);
             }
             if (description.Extent.Count == 0 && description.Form.Count == 0 && description.ReformattingQuality.Count == 0
-                && description.InternetMediaType.Count == 0 && description.DigitalOrigin.Count == 0 && description.Note.Count == 0)
+                && description.InternetMediaType.Count == 0 && description.DigitalOrigin.Count == 0 && description.Note.Count == 0
+                && description.DisplayLabel is null)
             {
                 modsDefinition.PhysicalDescription.Remove(description);
             }
@@ -124,12 +130,10 @@ public static class ModsManager
             return;
         }
 
-        var target = modsDefinition.PhysicalDescription.FirstOrDefault();
-        if (target is null)
-        {
-            target = new PhysicalDescriptionDefinition();
-            modsDefinition.PhysicalDescription.Add(target);
-        }
+        // A physicalDescription of our own, never someone else's: otherwise clearing ours later
+        // would empty theirs.
+        var target = new PhysicalDescriptionDefinition();
+        modsDefinition.PhysicalDescription.Add(target);
         void Add(string unit, string value) =>
             target.Extent.Add(new Extent { Unit = unit, Supplied = Yes.Yes, Value = value });
         if (entered.Duration is { } duration)

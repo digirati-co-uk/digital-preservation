@@ -52,6 +52,8 @@ public class AccessChangeTests
             .Should().BeEmpty("null clears what was entered");
         Read("""{ "path": "objects/tape.mp3", "extent": { "duration": -5 } }""").Problems(Standard)
             .Should().ContainSingle().Which.Should().Contain("positive number of seconds");
+        Read("""{ "path": "objects/tape.mp3", "extent": { "duration": 0.0004 } }""").Problems(Standard)
+            .Should().ContainSingle("it would be written as 0").Which.Should().Contain("at least 0.001");
         Read("""{ "path": "objects/tape.mp3", "extent": { "pixelWidth": 0, "pixelHeight": 480 } }""").Problems(Standard)
             .Should().ContainSingle().Which.Should().Contain("positive numbers of pixels");
     }

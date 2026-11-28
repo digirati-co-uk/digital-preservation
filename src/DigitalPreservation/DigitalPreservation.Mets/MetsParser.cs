@@ -936,7 +936,7 @@ public class MetsParser(
             var value = extent.Value.Trim();
             switch (extent.Attribute("unit")?.Value)
             {
-                case EnteredExtent.SecondsUnit:
+                case EnteredExtent.SecondsUnit when DurationValue.ToSeconds(value) is > 0:
                     duration ??= DurationValue.ToSeconds(value);
                     break;
                 case EnteredExtent.WidthUnit when int.TryParse(value, out var w) && w > 0:

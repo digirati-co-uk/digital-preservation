@@ -124,4 +124,99 @@ public class EnteredExtentTests
         result.Failure.Should().BeTrue();
         result.ErrorCode.Should().Be(ErrorCodes.BadRequest);
     }
+
+    [Fact]
+    public async Task A_Measured_Zero_Is_Not_A_Measurement()
+    {
+        // A tool reporting a duration of 0 has measured nothing: the entered value is used.
+        var (metsUri, fullMets) = await CreateMets("entered-extent-measured-zero",
+            new ExtentMetadata { Source = "Exif", Duration = 0 });
+        metsManager.SetEnteredExtentByPath(fullMets, "objects/tape.mp3", new EnteredExtent { Duration = 60 });
+        var tape = await Write(metsUri, fullMets);
+
+        tape.GetEffectiveExtent().Should().Be(new EffectiveExtent(60, null, null, true, false, false));
+        tape.GetMeasuredExtent().Duration.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_Entered_Duration_Of_Zero_Is_Not_Read()
+    {
+        var (metsUri, fullMets) = await CreateMets("entered-extent-zero");
+        (await metsManager.WriteMets(fullMets)).Success.Should().BeTrue();
+        AddToTapeMods(metsUri, """<mods:physicalDescription><mods:extent unit="seconds" supplied="yes">0</mods:extent></mods:physicalDescription>""");
+
+        var tape = (await parser.GetMetsFileWrapper(metsUri)).Value!.Files.Single(f => f.LocalPath == "objects/tape.mp3");
+
+        tape.EnteredExtent.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Someone_Elses_PhysicalDescription_Is_Left_Exactly_As_It_Is()
+    {
+        var (metsUri, fullMets) = await CreateMets("entered-extent-third-party");
+        (await metsManager.WriteMets(fullMets)).Success.Should().BeTrue();
+        AddToTapeMods(metsUri, """<mods:physicalDescription displayLabel="theirs"/><mods:physicalDescription><mods:extent unit="minutes">45</mods:extent></mods:physicalDescription>""");
+
+        fullMets = await Reload(metsUri);
+        metsManager.SetEnteredExtentByPath(fullMets, "objects/tape.mp3", new EnteredExtent { Duration = 2708 });
+        await Write(metsUri, fullMets);
+        fullMets = await Reload(metsUri);
+        metsManager.SetEnteredExtentByPath(fullMets, "objects/tape.mp3", null);
+        await Write(metsUri, fullMets);
+
+        var doc = XDocument.Load(metsUri.LocalPath);
+        doc.Descendants(ModsNs + "physicalDescription").Any(d => (string?)d.Attribute("displayLabel") == "theirs")
+            .Should().BeTrue("an empty description that isn't ours is not ours to prune");
+        doc.Descendants(ModsNs + "extent").Should().ContainSingle(e => (string?)e.Attribute("unit") == "minutes");
+    }
+
+    [Fact]
+    public async Task An_Entered_Extent_And_Access_Conditions_Live_Together()
+    {
+        var (metsUri, fullMets) = await CreateMets("entered-extent-with-access");
+        metsManager.SetAccessRestrictionsByPath(fullMets, "objects/tape.mp3", ["Closed"]).Success.Should().BeTrue();
+        metsManager.SetEnteredExtentByPath(fullMets, "objects/tape.mp3", new EnteredExtent { Duration = 2708 });
+        var tape = await Write(metsUri, fullMets);
+        tape.AccessRestrictions.Should().Equal("Closed");
+        tape.EnteredExtent!.Duration.Should().Be(2708);
+
+        fullMets = await Reload(metsUri);
+        metsManager.SetEnteredExtentByPath(fullMets, "objects/tape.mp3", null);
+        tape = await Write(metsUri, fullMets);
+        tape.AccessRestrictions.Should().Equal(["Closed"], "clearing the extent leaves the rest of the MODS alone");
+        tape.EnteredExtent.Should().BeNull();
+    }
+
+    private async Task<FullMets> Reload(Uri metsUri) =>
+        (await metsManager.GetFullMets(metsUri, (await parser.GetMetsFileWrapper(metsUri)).Value!.ETag!)).Value!;
+
+    // Puts MODS markup into the tape's own MODS, as a third party might have written it.
+    private static void AddToTapeMods(Uri metsUri, string modsMarkup)
+    {
+        XNamespace mets = "http://www.loc.gov/METS/";
+        var doc = XDocument.Load(metsUri.LocalPath);
+        var fileId = doc.Descendants(mets + "file")
+            .Single(f => f.Descendants().Any(l => l.Attributes().Any(a => a.Value.EndsWith("tape.mp3"))))
+            .Attribute("ID")!.Value;
+        var div = doc.Descendants(mets + "div")
+            .Single(d => d.Elements(mets + "fptr").Any(p => (string?)p.Attribute("FILEID") == fileId));
+        XElement mods;
+        if (div.Attribute("DMDID") is { } dmdId)
+        {
+            mods = doc.Descendants(mets + "dmdSec").Single(d => (string?)d.Attribute("ID") == dmdId.Value)
+                .Descendants(ModsNs + "mods").Single();
+        }
+        else
+        {
+            div.SetAttributeValue("DMDID", "DMD_tape_test");
+            mods = new XElement(ModsNs + "mods");
+            doc.Root!.Elements(mets + "dmdSec").Last().AddAfterSelf(new XElement(mets + "dmdSec", new XAttribute("ID", "DMD_tape_test"),
+                new XElement(mets + "mdWrap", new XAttribute("MDTYPE", "MODS"), new XElement(mets + "xmlData", mods))));
+        }
+        foreach (var element in XElement.Parse($"<w xmlns:mods=\"{ModsNs}\">{modsMarkup}</w>").Elements())
+        {
+            mods.Add(element);
+        }
+        doc.Save(metsUri.LocalPath);
+    }
 }

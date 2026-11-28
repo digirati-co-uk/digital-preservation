@@ -877,18 +877,19 @@
                             </div>
                             <div class="col-sm-3" id="extentWidthGroup">
                                 <label for="enteredWidth" class="form-label small">Width (px)</label>
-                                <input type="number" min="1" class="form-control form-control-sm" id="enteredWidth" name="enteredWidth">
+                                <input type="text" inputmode="numeric" class="form-control form-control-sm" id="enteredWidth" name="enteredWidth">
                                 <div class="form-text" id="extentWidthMeasured"></div>
                             </div>
                             <div class="col-sm-3" id="extentHeightGroup">
                                 <label for="enteredHeight" class="form-label small">Height (px)</label>
-                                <input type="number" min="1" class="form-control form-control-sm" id="enteredHeight" name="enteredHeight">
+                                <input type="text" inputmode="numeric" class="form-control form-control-sm" id="enteredHeight" name="enteredHeight">
                                 <div class="form-text" id="extentHeightMeasured"></div>
                             </div>
                         </div>
                         <div class="form-text" id="extentHelp">
-                            Enter these only for a file the pipeline couldn't measure. They are recorded as entered by hand,
-                            and a value the pipeline measures later replaces them.
+                            Enter these only for a file the pipeline couldn't measure. They are recorded as entered by hand.
+                            If the pipeline measures the file later, its measurement is used instead, and what was entered
+                            stays in the METS as a record of what someone said.
                         </div>
                     </div>
                     @if (profile.HasStatements)

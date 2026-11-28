@@ -52,7 +52,8 @@ public class AccessChange
     /// <summary>
     /// For a file the pipeline couldn't measure: its duration (seconds) and, for an image or video,
     /// width and height (pixels), as a person states them (issue #508). Recorded apart from measured
-    /// values, which always win; null clears what was entered.
+    /// values, which always win. It replaces whatever was entered before, all three together: a value
+    /// left out is cleared, and null clears them all.
     /// </summary>
     [JsonPropertyName("extent")]
     public Transit.EnteredExtent? Extent
@@ -111,9 +112,11 @@ public class AccessChange
 
     private IEnumerable<string> ExtentProblems()
     {
-        if (Extent is { Duration: <= 0 } || Extent?.Duration is double.NaN or double.PositiveInfinity)
+        // At least a millisecond: the METS records seconds to three decimal places, and a duration
+        // that rounds to 0 there is not one.
+        if (Extent is { Duration: < 0.001 } || Extent?.Duration is double.NaN or double.PositiveInfinity)
         {
-            yield return "An extent's duration must be a positive number of seconds.";
+            yield return "An extent's duration must be a positive number of seconds, at least 0.001.";
         }
         if (Extent is { PixelWidth: <= 0 } or { PixelHeight: <= 0 })
         {
