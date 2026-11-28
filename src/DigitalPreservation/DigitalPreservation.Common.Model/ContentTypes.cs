@@ -6,6 +6,37 @@ namespace DigitalPreservation.Common.Model;
 
 public static class ContentTypes
 {
+    private const string AudioPrefix = "audio/";
+    private const string VideoPrefix = "video/";
+    private const string ImagePrefix = "image/";
+
+    // AV formats that are registered under application/ (issue #508).
+    private static readonly HashSet<string> TimeBasedApplicationTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "application/ogg", "application/mxf", "application/x-matroska", "application/vnd.rn-realmedia"
+    };
+
+    /// <summary>Whether a file of this type has a duration: audio and video (issue #508).</summary>
+    public static bool IsTimeBased(string? contentType)
+    {
+        var type = contentType?.Split(';')[0].Trim();
+        return type is not null
+               && (type.StartsWith(AudioPrefix, StringComparison.OrdinalIgnoreCase)
+                   || type.StartsWith(VideoPrefix, StringComparison.OrdinalIgnoreCase)
+                   || TimeBasedApplicationTypes.Contains(type));
+    }
+
+    /// <summary>Whether a file of this type has a width and height: images and video (issue #508).</summary>
+    public static bool IsSpatial(string? contentType)
+    {
+        var type = contentType?.Split(';')[0].Trim();
+        return type is not null
+               && (type.StartsWith(ImagePrefix, StringComparison.OrdinalIgnoreCase)
+                   || type.StartsWith(VideoPrefix, StringComparison.OrdinalIgnoreCase)
+                   || type.Equals("application/mxf", StringComparison.OrdinalIgnoreCase)
+                   || type.Equals("application/x-matroska", StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// This is never served over the web, it's an internal marker
     /// </summary>

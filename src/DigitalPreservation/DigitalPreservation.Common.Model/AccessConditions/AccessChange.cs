@@ -16,6 +16,7 @@ public class AccessChange
     private List<string>? accessRestrictions;
     private Uri? rightsStatement;
     private string? accessStatement;
+    private Transit.EnteredExtent? extent;
 
     /// <summary>The file or folder, as a path from the root of the deposit, e.g. <c>objects/thesis.pdf</c>.</summary>
     [JsonPropertyName("path")]
@@ -48,9 +49,23 @@ public class AccessChange
         set { accessStatement = value; AccessStatementSent = true; }
     }
 
+    /// <summary>
+    /// For a file the pipeline couldn't measure: its duration (seconds) and, for an image or video,
+    /// width and height (pixels), as a person states them (issue #508). Recorded apart from measured
+    /// values, which always win. It replaces whatever was entered before, all three together: a value
+    /// left out is cleared, and null clears them all.
+    /// </summary>
+    [JsonPropertyName("extent")]
+    public Transit.EnteredExtent? Extent
+    {
+        get => extent;
+        set { extent = value; ExtentSent = true; }
+    }
+
     [JsonIgnore] public bool AccessRestrictionsSent { get; private set; }
     [JsonIgnore] public bool RightsStatementSent { get; private set; }
     [JsonIgnore] public bool AccessStatementSent { get; private set; }
+    [JsonIgnore] public bool ExtentSent { get; private set; }
 
     /// <summary>
     /// What is wrong with this request for an installation with this profile; empty if nothing is.
@@ -59,10 +74,11 @@ public class AccessChange
     public List<string> Problems(AccessConditionProfile profile)
     {
         var problems = new List<string>();
-        if (!AccessRestrictionsSent && !RightsStatementSent && !AccessStatementSent)
+        if (!AccessRestrictionsSent && !RightsStatementSent && !AccessStatementSent && !ExtentSent)
         {
-            problems.Add("Send at least one of accessRestrictions, rightsStatement and accessStatement.");
+            problems.Add("Send at least one of accessRestrictions, rightsStatement, accessStatement and extent.");
         }
+        problems.AddRange(ExtentProblems());
 
         var restrictions = AccessRestrictions ?? [];
         var known = profile.RestrictionAxis.Values.Select(restriction => restriction.Value).ToList();
@@ -92,5 +108,19 @@ public class AccessChange
         }
 
         return problems;
+    }
+
+    private IEnumerable<string> ExtentProblems()
+    {
+        // At least a millisecond: the METS records seconds to three decimal places, and a duration
+        // that rounds to 0 there is not one.
+        if (Extent is { Duration: < 0.001 } || Extent?.Duration is double.NaN or double.PositiveInfinity)
+        {
+            yield return "An extent's duration must be a positive number of seconds, at least 0.001.";
+        }
+        if (Extent is { PixelWidth: <= 0 } or { PixelHeight: <= 0 })
+        {
+            yield return "An extent's width and height must be positive numbers of pixels.";
+        }
     }
 }

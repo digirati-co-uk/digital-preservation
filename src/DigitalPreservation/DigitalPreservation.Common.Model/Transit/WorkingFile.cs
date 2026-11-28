@@ -33,6 +33,16 @@ public class WorkingFile : WorkingBase
     [JsonPropertyName("links")]
     [JsonPropertyOrder(50)]
     public List<FileLink> Links { get; set; } = [];
+
+    /// <summary>
+    /// The extent a person entered for this file, from its MODS (issue #508); null when none was.
+    /// Kept apart from <see cref="Metadata"/>, which is what tools measured and what is written back
+    /// to the PREMIS: an entered value must never become a measured one.
+    /// </summary>
+    [JsonPropertyName("enteredExtent")]
+    [JsonPropertyOrder(51)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EnteredExtent? EnteredExtent { get; set; }
     
     public WorkingFile ToRootLayout()
     {
@@ -186,6 +196,40 @@ public class WorkingFile : WorkingBase
     {
         return Metadata.OfType<ExifMetadata>().SingleOrDefault();
     }
+
+    /// <summary>
+    /// The file's extent: each value as measured when there is one, otherwise as entered by hand
+    /// (issue #508). Null when there is neither.
+    /// </summary>
+    public EffectiveExtent? GetEffectiveExtent()
+    {
+        var measured = GetMeasuredExtent();
+        var entered = EnteredExtent;
+        var duration = measured.Duration ?? Positive(entered?.Duration);
+        var width = measured.PixelWidth ?? Positive(entered?.PixelWidth);
+        var height = measured.PixelHeight ?? Positive(entered?.PixelHeight);
+        if (duration is null && width is null && height is null)
+        {
+            return null;
+        }
+        return new EffectiveExtent(duration, width, height,
+            DurationEntered: measured.Duration is null && duration is not null,
+            PixelWidthEntered: measured.PixelWidth is null && width is not null,
+            PixelHeightEntered: measured.PixelHeight is null && height is not null);
+    }
+
+    /// <summary>
+    /// What tools measured, each value only if positive: a tool reporting a duration or size of 0
+    /// hasn't measured anything a person could not do better (issue #508).
+    /// </summary>
+    public (double? Duration, int? PixelWidth, int? PixelHeight) GetMeasuredExtent()
+    {
+        var measured = GetExtentMetadata();
+        return (Positive(measured?.Duration), Positive(measured?.PixelWidth), Positive(measured?.PixelHeight));
+    }
+
+    private static double? Positive(double? value) => value is > 0 ? value : null;
+    private static int? Positive(int? value) => value is > 0 ? value : null;
 
     public ExtentMetadata? GetExtentMetadata()
     {

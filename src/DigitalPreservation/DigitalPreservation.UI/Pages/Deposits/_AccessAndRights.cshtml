@@ -13,6 +13,24 @@
     var isFile = combinedFile != null;
     var fileLinks = combinedFile?.FileInMets?.Links ?? [];
     var fileLinksJson = JsonSerializer.Serialize(fileLinks.Select(l => new { to = l.To, role = l.Role?.AbsoluteUri }));
+    // Issue #508: what was measured, what was entered, and what kind of file it is, for the
+    // dialogue's extent fields - offered only where nothing was measured.
+    var contentType = combinedFile?.FileInMets?.ContentType is { Length: > 0 } metsType ? metsType : combinedFile?.FileInDeposit?.ContentType;
+    // Measured values, each only if positive (a tool's 0 measures nothing). Two tools disagreeing
+    // must not break the page: offer nothing measured then.
+    (double? Duration, int? PixelWidth, int? PixelHeight) measured = (null, null, null);
+    try { if (combinedFile?.FileInMets != null) measured = combinedFile.FileInMets.GetMeasuredExtent(); }
+    catch (DigitalPreservation.Common.Model.Transit.MetadataException) { measured = (null, null, null); }
+    var entered = combinedFile?.FileInMets?.EnteredExtent;
+    var extentJson = isFile
+        ? JsonSerializer.Serialize(new
+        {
+            timeBased = ContentTypes.IsTimeBased(contentType),
+            spatial = ContentTypes.IsSpatial(contentType),
+            measured = new { duration = measured.Duration, width = measured.PixelWidth, height = measured.PixelHeight },
+            entered = new { duration = entered?.Duration, width = entered?.PixelWidth, height = entered?.PixelHeight }
+        })
+        : "";
     // Set by the Deposit page; absent (null) when this partial is rendered elsewhere (issue #433).
     var profile = ViewData[ModsMetadataDisplayBuilder.ProfileViewDataKey] as AccessConditionProfile;
 }
@@ -32,7 +50,8 @@
     data-recordinfo="@combinedBase.RecordInfo?.ToCompactString()"
     data-eff-recordinfo="@combinedBase.EffectiveRecordInfo?.ToCompactString()"
     data-is-file="@(isFile ? "true" : "false")"
-    data-links="@fileLinksJson">@display</button>
+    data-links="@fileLinksJson"
+    data-extent="@extentJson">@display</button>
 
 @{
     var items = ModsMetadataDisplayBuilder.GetDisplayItems(combinedBase, Logger, profile);

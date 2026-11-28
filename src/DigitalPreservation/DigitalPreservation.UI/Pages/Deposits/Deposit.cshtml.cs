@@ -115,6 +115,38 @@ public class DepositModel(
     }
 
 
+    /// <summary>
+    /// Each time-based file's duration, measured or entered, and whether it was entered, for the
+    /// structure editor's warnings (issue #508): a part that ends after its file does, or a timed
+    /// part of a file with no duration. A file with no duration has <c>null</c>.
+    /// </summary>
+    public string PhysicalFileDurationsJson
+    {
+        get
+        {
+            var dict = new Dictionary<string, object?>();
+            foreach (var f in RootCombinedDirectory?.Flatten().Item2 ?? [])
+            {
+                var contentType = f.FileInMets?.ContentType.HasText() == true ? f.FileInMets.ContentType : f.FileInDeposit?.ContentType;
+                if (f.LocalPath == null || !ContentTypes.IsTimeBased(contentType))
+                {
+                    continue;
+                }
+                try
+                {
+                    var extent = f.FileInMets?.GetEffectiveExtent();
+                    dict[f.LocalPath] = extent?.Duration is { } duration ? new { duration, entered = extent.DurationEntered } : null;
+                }
+                catch (MetadataException)
+                {
+                    // Two tools measured different durations: say so, rather than "none recorded".
+                    dict[f.LocalPath] = new { conflict = true };
+                }
+            }
+            return JsonSerializer.Serialize(dict);
+        }
+    }
+
     public record MismatchDisplay(string FilePath, string? Differences, string? ExifDifferences);
 
     public IEnumerable<MismatchDisplay> MismatchDisplayItems => FileMisMatches.Select(m =>
@@ -678,18 +710,69 @@ public class DepositModel(
                 catch { /* ignore malformed */ }
             }
 
+            // Issue #508: the extent a person entered, for a file the pipeline couldn't measure.
+            var (enteredExtent, extentError) = ReadEnteredExtent(form);
+            if (extentError != null)
+            {
+                TempData[TempDataKeys.Error] = extentError;
+                return RedirectToPage();
+            }
+
             var changes = new ModsChanges(
                 form.AccessRestrictions,
                 ReadRightsChoice(form),
                 string.IsNullOrEmpty(form.AccessStatement) ? null : form.AccessStatement,
                 form.RecordIdentifiers,
                 fileLinks,
-                form.StatementInForm);
+                form.StatementInForm,
+                ExtentInForm: form.ExtentInForm && form.ModsContextIsFile,
+                EnteredExtent: enteredExtent);
             var result = await WorkspaceManager.SetModsInformation(form.ModsContext, changes);
             ReportOutcome(result, "Metadata updated.", TempDataKeys.AccessConditionsUpdated);
         }
 
         return RedirectToPage();
+    }
+
+    /// <summary>
+    /// The extent entered in the dialogue (issue #508), null when none was or the form didn't offer
+    /// it; or what's wrong with the duration typed.
+    /// </summary>
+    public static (EnteredExtent? Extent, string? Error) ReadEnteredExtent(SetRightsAndAccessFormModel form)
+    {
+        if (!form.ExtentInForm)
+        {
+            return (null, null);
+        }
+        const string nothingSaved = "Nothing was saved: ";
+        double? duration = null;
+        if (form.EnteredDuration.HasText())
+        {
+            duration = DurationValue.ToSeconds(form.EnteredDuration);
+            if (duration is null or < 0.001)
+            {
+                return (null, $"{nothingSaved}'{form.EnteredDuration}' is not a duration. Give H:MM:SS, M:SS or a number of seconds.");
+            }
+        }
+        if (!TryReadPixels(form.EnteredWidth, out var width) || !TryReadPixels(form.EnteredHeight, out var height))
+        {
+            return (null, $"{nothingSaved}a width or height must be a whole number of pixels.");
+        }
+        var extent = new EnteredExtent { Duration = duration, PixelWidth = width, PixelHeight = height };
+        return (extent.IsEmpty ? null : extent, null);
+    }
+
+    // Blank is "none"; anything else must be a positive whole number - "1920.5" is refused, not dropped.
+    private static bool TryReadPixels(string? value, out int? pixels)
+    {
+        pixels = null;
+        if (!value.HasText()) return true;
+        if (int.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            pixels = parsed;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -920,5 +1003,12 @@ public class SetRightsAndAccessFormModel
     public bool StatementInForm { get; set; }
     public RecordIdentifier[] RecordIdentifiers { get; set; } = [];
     public string? FileLinksJson { get; set; }
+
+    /// <summary>Whether the dialogue offered the extent fields (issue #508): a file with something unmeasured.</summary>
+    public bool ExtentInForm { get; set; }
+    public string? EnteredDuration { get; set; }
+    // Strings, so a value that isn't a whole number is refused rather than bound to null and lost.
+    public string? EnteredWidth { get; set; }
+    public string? EnteredHeight { get; set; }
 }
 
