@@ -6,6 +6,10 @@ namespace DigitalPreservation.Common.Model;
 
 public static class ContentTypes
 {
+    private const string AudioPrefix = "audio/";
+    private const string VideoPrefix = "video/";
+    private const string ImagePrefix = "image/";
+
     // AV formats that are registered under application/ (issue #508).
     private static readonly HashSet<string> TimeBasedApplicationTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -17,8 +21,8 @@ public static class ContentTypes
     {
         var type = contentType?.Split(';')[0].Trim();
         return type is not null
-               && (type.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
-                   || type.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+               && (type.StartsWith(AudioPrefix, StringComparison.OrdinalIgnoreCase)
+                   || type.StartsWith(VideoPrefix, StringComparison.OrdinalIgnoreCase)
                    || TimeBasedApplicationTypes.Contains(type));
     }
 
@@ -27,8 +31,8 @@ public static class ContentTypes
     {
         var type = contentType?.Split(';')[0].Trim();
         return type is not null
-               && (type.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
-                   || type.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+               && (type.StartsWith(ImagePrefix, StringComparison.OrdinalIgnoreCase)
+                   || type.StartsWith(VideoPrefix, StringComparison.OrdinalIgnoreCase)
                    || type.Equals("application/mxf", StringComparison.OrdinalIgnoreCase)
                    || type.Equals("application/x-matroska", StringComparison.OrdinalIgnoreCase));
     }
