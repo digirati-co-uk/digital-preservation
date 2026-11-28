@@ -19,6 +19,7 @@ let modsModalShown = false;
 let dragState = null; // { structmapId, rangeId, localPath }
 
 let editFilePointerCallback = null;
+let editFilePointerModalShown = false;
 
 document.addEventListener('DOMContentLoaded', () => {
     if (typeof logicalStructMapsData === 'undefined' || !logicalStructMapsData.length) return;
@@ -1023,13 +1024,26 @@ function createEditFilePointerModal() {
             if (!Number.isNaN(x1) && !Number.isNaN(y1) && !Number.isNaN(x2) && !Number.isNaN(y2))
                 result.region = { x1, y1, x2, y2 };
         }
-        bootstrap.Modal.getInstance(document.getElementById('editFilePointerModal')).hide();
+        // As for the range modal above: hide() is a no-op while the show transition is still
+        // running, so a fast Save (a user, or Playwright) would leave the modal open.
+        const modalEl = document.getElementById('editFilePointerModal');
+        const instance = bootstrap.Modal.getOrCreateInstance(modalEl);
+        if (editFilePointerModalShown) {
+            instance.hide();
+        } else {
+            modalEl.addEventListener('shown.bs.modal', () => instance.hide(), { once: true });
+        }
         if (editFilePointerCallback) editFilePointerCallback(result);
         editFilePointerCallback = null;
     });
 
+    document.getElementById('editFilePointerModal').addEventListener('shown.bs.modal', () => {
+        editFilePointerModalShown = true;
+    });
+
     document.getElementById('editFilePointerModal').addEventListener('hidden.bs.modal', () => {
         editFilePointerCallback = null;
+        editFilePointerModalShown = false;
     });
 }
 
