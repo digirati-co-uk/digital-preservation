@@ -15,11 +15,32 @@ if (stickyHeader) {
 
 // A dialogue for typing something in starts with its first field focused: the field marked
 // data-autofocus. Not the HTML autofocus attribute, which browsers act on at page load, while the
-// dialogue is still hidden. On shown, not show: nothing in a modal can take focus until it has
-// faded in. Bootstrap's modal events bubble, so this covers dialogues built later by script too.
-// Confirmations are deliberately left unmarked, so Enter can't confirm something destructive.
+// dialogue is still hidden. On shown, not show: as the fade-in ends, Bootstrap moves focus to the
+// dialogue itself, just before shown. Bootstrap's modal events bubble, so this covers dialogues
+// built later by script too. Confirmations are deliberately left unmarked, so Enter can't confirm
+// something destructive.
+//
+// A field can be clicked, and typed into, during the fade-in. That field gets focus back instead:
+// otherwise the rest of the typing goes into the data-autofocus field (digital-preservation#502).
+const focusedDuringFadeIn = new WeakMap();
+document.addEventListener('show.bs.modal', event => {
+    const dialogue = event.target;
+    focusedDuringFadeIn.delete(dialogue);
+    const remember = focusEvent => {
+        if (focusEvent.target !== dialogue) {
+            focusedDuringFadeIn.set(dialogue, focusEvent.target);
+        }
+    };
+    dialogue.addEventListener('focusin', remember);
+    dialogue.addEventListener('shown.bs.modal', () => dialogue.removeEventListener('focusin', remember), { once: true });
+    dialogue.addEventListener('hidden.bs.modal', () => dialogue.removeEventListener('focusin', remember), { once: true });
+});
 document.addEventListener('shown.bs.modal', event => {
-    event.target.querySelector('[data-autofocus]')?.focus();
+    const dialogue = event.target;
+    const earlier = focusedDuringFadeIn.get(dialogue);
+    focusedDuringFadeIn.delete(dialogue);
+    const field = earlier && dialogue.contains(earlier) ? earlier : dialogue.querySelector('[data-autofocus]');
+    field?.focus();
 });
 
 document.querySelectorAll('form.single-submit').forEach(form => {
