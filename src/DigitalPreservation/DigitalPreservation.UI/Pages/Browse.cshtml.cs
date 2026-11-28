@@ -393,7 +393,9 @@ public class BrowseModel(
     {
         var href = WebUtility.HtmlEncode($"/browse/{container.GetPathUnderRoot()}");
         var name = WebUtility.HtmlEncode(container.Name ?? container.GetSlug() ?? "");
-        return $"Created Container {container.StringIcon} <a href=\"{href}\">{name}</a>";
+        // alert-link: the alert's own dark text colour. Bootstrap's default link blue fails WCAG AA
+        // contrast on the success alert's green (3.46:1).
+        return $"Created Container {container.StringIcon} <a class=\"alert-link\" href=\"{href}\">{name}</a>";
     }
 
     private static Result ValidateNewContainerSlug(string slug)

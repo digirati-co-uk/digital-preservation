@@ -16,7 +16,7 @@ public class ContainerCreatedMessageTests
         var container = new Container { Id = new Uri("https://preservation.test/repository/_for_testing/iiif"), Name = "IIIF tests" };
 
         BrowseModel.ContainerCreatedMessage(container)
-            .Should().Be("Created Container 📁 <a href=\"/browse/_for_testing/iiif\">IIIF tests</a>");
+            .Should().Be("Created Container 📁 <a class=\"alert-link\" href=\"/browse/_for_testing/iiif\">IIIF tests</a>");
     }
 
     [Fact]
