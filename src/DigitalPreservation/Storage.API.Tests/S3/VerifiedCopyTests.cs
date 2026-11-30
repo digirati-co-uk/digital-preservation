@@ -17,6 +17,8 @@ public class VerifiedCopyTests
 {
     private static readonly byte[] Content = Encoding.UTF8.GetBytes("ten bytes!");
     private static readonly string ContentDigest = Convert.ToHexStringLower(SHA256.HashData(Content));
+    private static readonly int?[] ThreePartNumbers = [1, 2, 3];
+    private static readonly string[] ThreePartETags = ["etag-1", "etag-2", "etag-3"];
 
     private readonly IAmazonS3 s3 = A.Fake<IAmazonS3>();
     private readonly ConcurrentBag<CopyPartRequest> partsCopied = [];
@@ -104,8 +106,8 @@ public class VerifiedCopyTests
         partsCopied.Should().OnlyContain(p => p.UploadId == "upload-1" && p.SourceKey == "initial/abc/v1/content/big.bin");
         A.CallTo(() => s3.CompleteMultipartUploadAsync(A<CompleteMultipartUploadRequest>.That.Matches(r =>
                 r.UploadId == "upload-1"
-                && r.PartETags.Select(p => p.PartNumber).SequenceEqual(new int?[] { 1, 2, 3 })
-                && r.PartETags.Select(p => p.ETag).SequenceEqual(new[] { "etag-1", "etag-2", "etag-3" })),
+                && r.PartETags.Select(p => p.PartNumber).SequenceEqual(ThreePartNumbers)
+                && r.PartETags.Select(p => p.ETag).SequenceEqual(ThreePartETags)),
             A<CancellationToken>._)).MustHaveHappenedOnceExactly();
         A.CallTo(() => s3.CopyObjectAsync(A<CopyObjectRequest>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
