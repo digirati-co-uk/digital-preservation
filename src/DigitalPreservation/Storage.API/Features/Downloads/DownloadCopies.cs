@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Storage.API.Fedora;
 using Storage.Repository.Common;
+using Storage.Repository.Common.S3;
 
 namespace Storage.API.Features.Downloads;
 
@@ -59,8 +60,9 @@ public class DownloadCopies(
     }
 
     /// <summary>
-    /// Copies the file, then checks the SHA-256 that S3 computed for the copy against the file's
-    /// digest. A copy that does not match is removed, so a copy that is there is a good one.
+    /// Copies the file, then checks the copy's SHA-256 against the file's digest: the one S3 computes
+    /// for a single copy, or, above 5 GB, one from reading the multipart copy back (RFC 009, #456).
+    /// A copy that does not match is removed, so a copy that is there is a good one.
     /// </summary>
     public async Task Copy(DownloadCopyJob job, CancellationToken cancellationToken)
     {
@@ -71,20 +73,19 @@ public class DownloadCopies(
             SourceKey = job.SourceKey,
             DestinationBucket = Bucket,
             DestinationKey = $"{copy.Id}/{copy.Name}",
-            ChecksumAlgorithm = ChecksumAlgorithm.SHA256,
             MetadataDirective = S3MetadataDirective.REPLACE,
             ContentType = copy.ContentType ?? "application/octet-stream"
         };
-        var response = await s3Client.CopyObjectAsync(request, cancellationToken);
-        var copiedDigest = AwsChecksum.FromBase64ToHex(response.ChecksumSHA256);
-        if (copiedDigest == copy.Digest)
+        var copied = await s3Client.CopyVerified(request, copy.Digest, cancellationToken);
+        if (copied.Matches)
         {
-            logger.LogInformation("Copied {Digest} for download {Id}", copy.Digest, copy.Id);
+            logger.LogInformation("Copied {Digest} for download {Id}{How}", copy.Digest, copy.Id,
+                copied.Multipart ? " (multipart)" : "");
             return;
         }
 
         logger.LogError("Removing the copy for download {Id}: its digest is {CopiedDigest}, not {Digest}",
-            copy.Id, copiedDigest, copy.Digest);
+            copy.Id, copied.CopiedDigest, copy.Digest);
         await Delete(copy.Id, cancellationToken);
     }
 

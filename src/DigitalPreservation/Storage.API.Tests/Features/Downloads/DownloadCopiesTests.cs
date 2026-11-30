@@ -99,6 +99,30 @@ public class DownloadCopiesTests
     }
 
     [Fact]
+    public async Task A_File_Over_5_GB_Is_Copied_In_Parts_And_Removed_If_It_Reads_Back_Wrong()
+    {
+        // RFC 009 (#456): CopyObject can't copy more than 5 GB, so this is a multipart copy, checked by
+        // reading the copy back. Here it reads back as bytes whose SHA-256 isn't the file's digest.
+        A.CallTo(() => s3.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._))
+            .Returns(new GetObjectMetadataResponse { ContentLength = 6L * 1024 * 1024 * 1024 });
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>._, A<CancellationToken>._))
+            .Returns(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
+        A.CallTo(() => s3.GetObjectAsync(A<GetObjectRequest>._, A<CancellationToken>._))
+            .ReturnsLazily(() => new GetObjectResponse { ResponseStream = new MemoryStream("not the file"u8.ToArray()) });
+        TheBucketHolds("abc123/photo.tiff");
+
+        await Copies().Copy(JobFor(Digest), CancellationToken.None);
+
+        A.CallTo(() => s3.CopyObjectAsync(A<CopyObjectRequest>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => s3.CopyPartAsync(A<CopyPartRequest>._, A<CancellationToken>._)).MustHaveHappened(12, Times.Exactly);
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
+                r.BucketName == DownloadsBucket && r.Key == "abc123/photo.tiff" && r.ContentType == "image/tiff"),
+            A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, "abc123/photo.tiff", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
     public async Task A_Link_Is_Signed_For_The_Copy_As_An_Attachment_With_Its_File_Name()
     {
         TheBucketHolds("abc123/photo.tiff");
