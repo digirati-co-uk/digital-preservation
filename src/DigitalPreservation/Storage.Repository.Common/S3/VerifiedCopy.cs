@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -43,9 +44,10 @@ public static class VerifiedCopy
     /// <summary>
     /// Copies <paramref name="request"/>'s source to its destination and verifies the copy.
     /// <paramref name="request"/> is used as given for a single copy. For a multipart copy its
-    /// destination is used, and its ContentType and Metadata when its MetadataDirective is REPLACE;
-    /// otherwise the source's content type and metadata are carried over, as CopyObject's default
-    /// COPY directive would. An unfinished multipart copy is aborted if anything throws.
+    /// destination is used, and its content type, metadata and standard headers when its
+    /// MetadataDirective is REPLACE; otherwise the source's are carried over, as CopyObject's default
+    /// COPY directive would, except for object tags (see <see cref="CopyStandardHeaders"/>). An
+    /// unfinished multipart copy is aborted if anything throws.
     /// </summary>
     /// <param name="expectedSha256Hex">The digest the copy must have, as hex (either case).</param>
     /// <param name="singleCopyMaxBytes">For tests: the size above which a multipart copy is used.</param>
@@ -94,6 +96,7 @@ public static class VerifiedCopy
         {
             initiate.Metadata.Add(key, metadata[key]);
         }
+        CopyStandardHeaders(initiate, request, source, replace);
 
         var upload = await s3Client.InitiateMultipartUploadAsync(initiate, cancellationToken);
         try
@@ -136,6 +139,37 @@ public static class VerifiedCopy
                 UploadId = upload.UploadId
             }, CancellationToken.None);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The standard headers CopyObject carries over (or takes from the request, with REPLACE):
+    /// Cache-Control, Content-Disposition, Content-Encoding, Content-Language and Expires. They come
+    /// from the HEAD already made, so this needs no extra call or permission (#512 review).
+    ///
+    /// Object tags are not copied. CopyObject copies them by default, but reading them needs
+    /// s3:GetObjectTagging on the source, which the Storage API doesn't have on the repository
+    /// bucket, and the OCFL objects Fedora writes there carry none. If the repository bucket ever
+    /// gets tags, copying them here needs that permission, and s3:PutObjectTagging on the destinations.
+    /// </summary>
+    private static void CopyStandardHeaders(InitiateMultipartUploadRequest initiate, CopyObjectRequest request,
+        GetObjectMetadataResponse source, bool replace)
+    {
+        var from = replace ? request.Headers : source.Headers;
+        initiate.Headers.CacheControl = from.CacheControl;
+        initiate.Headers.ContentDisposition = from.ContentDisposition;
+        initiate.Headers.ContentEncoding = from.ContentEncoding;
+        initiate.Headers.ContentLanguage = replace
+            ? request.Headers.ContentLanguage
+            : source.Headers.ContentLanguage ?? source.ContentLanguage;
+        if (replace)
+        {
+            initiate.Headers.Expires = request.Headers.Expires;
+        }
+        else if (DateTime.TryParse(source.ExpiresString, CultureInfo.InvariantCulture,
+                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var expires))
+        {
+            initiate.Headers.Expires = expires;
         }
     }
 

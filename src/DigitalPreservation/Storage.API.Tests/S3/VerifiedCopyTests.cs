@@ -180,6 +180,48 @@ public class VerifiedCopyTests
             .MustHaveHappenedOnceExactly();
     }
 
+    [Fact]
+    public async Task A_Multipart_Copy_Keeps_The_Sources_Standard_Headers_Like_CopyObject_Would()
+    {
+        var source = new GetObjectMetadataResponse { ContentLength = Content.Length, ContentLanguage = "en-GB",
+            ExpiresString = "Wed, 21 Oct 2026 07:28:00 GMT" };
+        source.Headers.ContentType = "audio/mp4";
+        source.Headers.CacheControl = "max-age=3600";
+        source.Headers.ContentDisposition = "attachment; filename=\"big file.m4a\"";
+        source.Headers.ContentEncoding = "identity";
+        A.CallTo(() => s3.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._)).Returns(source);
+        GivenTheCopyReadsBackAs(Content);
+
+        await CopyInParts(Request(), ContentDigest);
+
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
+                r.Headers.CacheControl == "max-age=3600"
+                && r.Headers.ContentDisposition == "attachment; filename=\"big file.m4a\""
+                && r.Headers.ContentEncoding == "identity"
+                && r.Headers.ContentLanguage == "en-GB"
+                && r.Headers.Expires == new DateTime(2026, 10, 21, 7, 28, 0, DateTimeKind.Utc)), A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task A_Multipart_Copy_Takes_Standard_Headers_From_The_Request_When_It_Replaces_Metadata()
+    {
+        var source = new GetObjectMetadataResponse { ContentLength = Content.Length, ContentLanguage = "en-GB" };
+        source.Headers.CacheControl = "max-age=3600";
+        A.CallTo(() => s3.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._)).Returns(source);
+        GivenTheCopyReadsBackAs(Content);
+        var request = Request(S3MetadataDirective.REPLACE);
+        request.Headers.ContentDisposition = "attachment";
+
+        await CopyInParts(request, ContentDigest);
+
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
+                r.Headers.ContentDisposition == "attachment"
+                && r.Headers.CacheControl == null
+                && r.Headers.ContentLanguage == null), A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
     [Theory]
     [InlineData(10L * 1024 * 1024 * 1024)]             // the 10 GB file RFC 009 tests with
     [InlineData(5L * 1024 * 1024 * 1024 * 1024)]       // S3's largest object, 5 TiB
