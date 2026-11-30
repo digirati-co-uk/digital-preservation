@@ -1206,10 +1206,13 @@ internal class FedoraClient(
         return tx;
     }
 
-    public async Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx)
+    public Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx) =>
+        GetTransactionHttpStatus(tx, CancellationToken.None);
+
+    public async Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx, CancellationToken cancellationToken)
     {
         var req = MakeHttpRequestMessage(tx.Location, HttpMethod.Get);
-        var response = await httpClient.SendAsync(req);
+        var response = await httpClient.SendAsync(req, cancellationToken);
         return response.StatusCode;
     }
 

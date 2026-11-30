@@ -38,8 +38,12 @@ public class ImportJobCommitReconcilerTests
             });
     }
 
-    private ImportJobCommitReconciler CreateReconciler(int giveUpMinutes = 12 * 60) => new(
-        store, fedoraClient, Options.Create(new ImportJobOptions { CommitReconcileGiveUpMinutes = giveUpMinutes }),
+    private ImportJobCommitReconciler CreateReconciler(int giveUpMinutes = 12 * 60, int transactionCheckSeconds = 60) => new(
+        store, fedoraClient, Options.Create(new ImportJobOptions
+        {
+            CommitReconcileGiveUpMinutes = giveUpMinutes,
+            CommitReconcileTransactionCheckSeconds = transactionCheckSeconds
+        }),
         NullLogger<ImportJobCommitReconciler>.Instance, (_, _) => Task.CompletedTask);
 
     private void GivenAStaleCommittingJob(bool isUpdate = true, DateTime? commitStarted = null, Action<ImportJobResult>? changes = null)
@@ -60,8 +64,18 @@ public class ImportJobCommitReconcilerTests
     }
 
     private void GivenTheTransactionAnswers(HttpStatusCode status) =>
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(A<Transaction>.That.Matches(t => t.Location == TxLocation)))
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(
+                A<Transaction>.That.Matches(t => t.Location == TxLocation), A<CancellationToken>._))
             .Returns(status);
+
+    /// <summary>The GET of a transaction past its expiry blocks until the commit ends: here, never.</summary>
+    private void GivenTheTransactionNeverAnswers() =>
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(A<Transaction>._, A<CancellationToken>._))
+            .ReturnsLazily(async (Transaction _, CancellationToken ct) =>
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                return HttpStatusCode.NoContent;
+            });
 
     private void GivenS3Shows(string version) =>
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
@@ -112,7 +126,7 @@ public class ImportJobCommitReconcilerTests
     public async Task A_Transaction_That_Cannot_Be_Asked_About_Is_Left_For_The_Next_Sweep()
     {
         GivenAStaleCommittingJob();
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(A<Transaction>._)).Throws(new HttpRequestException("timeout"));
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(A<Transaction>._, A<CancellationToken>._)).Throws(new HttpRequestException("timeout"));
 
         var reconciled = await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
 
@@ -190,5 +204,121 @@ public class ImportJobCommitReconcilerTests
         var reconciled = await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
 
         reconciled.Value.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_Transaction_That_Does_Not_Answer_In_Time_Is_Still_Committing_And_Left_For_The_Next_Sweep()
+    {
+        GivenAStaleCommittingJob();
+        GivenTheTransactionNeverAnswers();
+
+        var reconciled = await CreateReconciler(transactionCheckSeconds: 1).ReconcileStaleCommits(CancellationToken.None);
+
+        reconciled.Value.Should().Be(0);
+        A.CallTo(() => store.SaveReconciledImportJobResult(A<string>._, A<ImportJobResult>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task A_Transaction_That_Never_Answers_Still_Reaches_The_Give_Up_Time()
+    {
+        GivenAStaleCommittingJob(commitStarted: DateTime.UtcNow.AddHours(-3));
+        GivenTheTransactionNeverAnswers();
+
+        await CreateReconciler(giveUpMinutes: 120, transactionCheckSeconds: 1).ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        saved.Errors!.Last().Message.Should().Contain("could not be confirmed");
+    }
+
+    public static TheoryData<string> FedoraReadFailures => new()
+    {
+        "500 from Fedora",
+        "502 Bad Gateway from the load balancer",
+        "connection refused",
+        "json"
+    };
+
+    private static Exception FedoraFailure(string kind) => kind == "json"
+        ? new System.Text.Json.JsonException("an HTML error page isn't JSON")
+        : new HttpRequestException(kind);
+
+    [Theory]
+    [MemberData(nameof(FedoraReadFailures))]
+    public async Task A_Commit_S3_Shows_Is_Never_Recorded_As_Not_Happening_When_Fedora_Cannot_Be_Read(string failure)
+    {
+        GivenAStaleCommittingJob();
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        GivenS3Shows("v2");
+        A.CallTo(() => fedoraClient.GetFedoraVersionCount(A<string?>._)).Throws(FedoraFailure(failure));
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        saved.NewVersion.Should().Be("v2");
+        saved.Errors!.Last().Message.Should().Contain("Fedora couldn't be read")
+            .And.Contain("wedged-archival-group.md")
+            .And.NotContain("did not happen");
+    }
+
+    [Fact]
+    public async Task A_Resource_Probe_That_Throws_Counts_As_A_Disagreement()
+    {
+        GivenAStaleCommittingJob(changes: r =>
+            r.BinariesAdded.Add(new Binary { Id = new Uri(ArchivalGroupUri + "/objects/a.txt"), Name = "a.txt" }));
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        GivenS3Shows("v2");
+        A.CallTo(() => fedoraClient.GetResourceType("cc/thing/objects/a.txt", null))
+            .Throws(new HttpRequestException("503 Service Unavailable"));
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        saved.Errors!.Last().Message.Should().Contain("Fedora couldn't be read").And.NotContain("did not happen");
+    }
+
+    [Theory]
+    [InlineData("New name", ImportJobStates.Completed)]
+    [InlineData("Old name", ImportJobStates.CompletedWithErrors)]
+    public async Task A_Rename_Only_Job_Is_Checked_Against_The_Name_Fedora_Has(string nameInFedora, string expectedStatus)
+    {
+        var id = new Uri(ArchivalGroupUri + "/objects/folder");
+        GivenAStaleCommittingJob(changes: r => r.ContainersRenamed.Add(new Container { Id = id, Name = "New name" }));
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        GivenS3Shows("v2");
+        A.CallTo(() => fedoraClient.GetResourceLightweight("cc/thing/objects/folder", null, null))
+            .Returns(Result.Ok<PreservedResource?>(new Container { Id = id, Name = nameInFedora }));
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(expectedStatus);
+    }
+
+    [Theory]
+    [InlineData("abc123", ImportJobStates.Completed)]
+    [InlineData("old999", ImportJobStates.CompletedWithErrors)]
+    public async Task A_Patch_Only_Job_Is_Checked_Against_The_Digest_Fedora_Has(string digestInFedora, string expectedStatus)
+    {
+        var id = new Uri(ArchivalGroupUri + "/objects/a.txt");
+        GivenAStaleCommittingJob(changes: r => r.BinariesPatched.Add(new Binary { Id = id, Name = "a.txt", Digest = "ABC123" }));
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        GivenS3Shows("v2");
+        A.CallTo(() => fedoraClient.GetResourceLightweight("cc/thing/objects/a.txt", null, null))
+            .Returns(Result.Ok<PreservedResource?>(new Binary { Id = id, Name = "a.txt", Digest = digestInFedora }));
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(expectedStatus);
+    }
+
+    [Fact]
+    public async Task A_Commit_That_Did_Not_Happen_Points_At_Runbook_State_1()
+    {
+        GivenAStaleCommittingJob();
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        GivenS3Shows("v1");
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Errors!.Last().Message.Should().Contain("wedged-archival-group.md, state 1");
     }
 }

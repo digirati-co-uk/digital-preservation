@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.Import;
 using DigitalPreservation.Common.Model.Results;

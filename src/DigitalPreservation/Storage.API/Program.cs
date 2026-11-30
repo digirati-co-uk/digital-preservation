@@ -1,4 +1,4 @@
-﻿using DigitalPreservation.Core.Configuration;
+using DigitalPreservation.Core.Configuration;
 using DigitalPreservation.Core.Auth;
 using DigitalPreservation.Core.Web;
 using DigitalPreservation.Core.Web.Headers;

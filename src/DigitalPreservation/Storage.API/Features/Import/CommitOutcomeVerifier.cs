@@ -92,7 +92,7 @@ public class CommitOutcomeVerifier(
                         : newVersion.HasText();
                     if (committed)
                     {
-                        lastDisagreement = await FedoraDisagreement(archivalGroupPathUnderRoot, newVersion!, changes);
+                        lastDisagreement = await FedoraDisagreementOrReadFailure(archivalGroupPathUnderRoot, newVersion!, changes);
                         if (lastDisagreement == null)
                         {
                             return new CommitVerificationResult(CommitVerification.Confirmed, newVersion);
@@ -140,9 +140,36 @@ public class CommitOutcomeVerifier(
     }
 
     /// <summary>
+    /// <see cref="FedoraDisagreement"/>, with a Fedora read that throws counted as a disagreement too: a
+    /// 500 from Fedora, a 502 or 503 from the load balancer, a connection failure, or a body that isn't
+    /// JSON. S3 has already shown the new version by now, so the outcome must never fall back to
+    /// <see cref="CommitVerification.ConfirmedNotCommitted"/>: an exception escaping to the generic
+    /// catch in <see cref="Verify"/> would leave the disagreement unrecorded, and five such attempts
+    /// would report a commit that landed as one that didn't (#501 review).
+    /// </summary>
+    private async Task<string?> FedoraDisagreementOrReadFailure(string archivalGroupPathUnderRoot, string ocflVersion, ImportJobResult changes)
+    {
+        try
+        {
+            return await FedoraDisagreement(archivalGroupPathUnderRoot, ocflVersion, changes);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "(TX) Reading Fedora to compare with S3's {Version} of {ArchivalGroupPath} threw",
+                ocflVersion, archivalGroupPathUnderRoot);
+            return $"Fedora couldn't be read ({ex.GetType().Name}: {ex.Message})";
+        }
+    }
+
+    /// <summary>
     /// Null when Fedora agrees with S3's <paramref name="ocflVersion"/>, otherwise what differs. A Fedora
     /// read that fails also counts as a disagreement for this attempt: the caller retries, and only the
     /// last attempt's answer is reported.
+    ///
+    /// Beyond the version count, one resource the job changed is checked, in this order: one it added
+    /// (must be there), one it deleted (must be gone), one it renamed (must carry its new name), one it
+    /// patched (must have its new digest). A rename-only or patch-only job therefore gets a resource
+    /// check too (#501 review).
     /// </summary>
     private async Task<string?> FedoraDisagreement(string archivalGroupPathUnderRoot, string ocflVersion, ImportJobResult changes)
     {
@@ -182,6 +209,29 @@ public class CommitOutcomeVerifier(
             var type = await fedoraClient.GetResourceType(deleted.GetPathUnderRoot());
             var gone = type.ErrorCode == ErrorCodes.NotFound || (type.Success && type.Value == RepositoryTypes.Tombstone);
             return gone ? null : $"{deleted.GetPathUnderRoot()}, which the import deleted, is still in Fedora";
+        }
+
+        var renamed = changes.BinariesRenamed.Cast<PreservedResource>()
+            .Concat(changes.ContainersRenamed)
+            .FirstOrDefault(r => r.Id != null);
+        if (renamed != null)
+        {
+            var path = renamed.Id!.GetPathUnderRoot();
+            var current = await fedoraClient.GetResourceLightweight(path, null);
+            return current is { Success: true, Value: not null } && current.Value.Name == renamed.Name
+                ? null
+                : $"{path}, which the import renamed to \"{renamed.Name}\", doesn't have that name in Fedora";
+        }
+
+        var patched = changes.BinariesPatched.FirstOrDefault(b => b.Id != null);
+        if (patched != null)
+        {
+            var path = patched.Id!.GetPathUnderRoot();
+            var current = await fedoraClient.GetResourceLightweight(path, null);
+            return current is { Success: true, Value: Binary binary }
+                   && (patched.Digest == null || string.Equals(binary.Digest, patched.Digest, StringComparison.OrdinalIgnoreCase))
+                ? null
+                : $"{path}, which the import replaced, doesn't have its new content in Fedora";
         }
 
         return null;

@@ -276,7 +276,9 @@ public class ImportJobResultStore(
     /// landing between the read above and this write: if either already happened, the WHERE clause
     /// simply matches no rows, and this is a no-op rather than a lost update.
     /// </summary>
-    private async Task<bool> TryReapStaleRunningJob(ImportJobEntity job, CancellationToken cancellationToken)
+    /// <remarks>Internal for tests: the SQL's own <c>commit_started IS NULL</c> guard covers a commit that
+    /// started after <paramref name="job"/> was read, which the check below can't see.</remarks>
+    internal async Task<bool> TryReapStaleRunningJob(ImportJobEntity job, CancellationToken cancellationToken)
     {
         if (job.CommitStarted != null)
         {
@@ -403,7 +405,7 @@ public class ImportJobResultStore(
         }
         catch (Exception e)
         {
-            logger.LogError(e, e.Message);
+            logger.LogError(e, "Recording the commit start of import job {JobId} failed", jobIdentifier);
             return Result.Fail<bool>(ErrorCodes.UnknownError, e.Message);
         }
     }
@@ -447,7 +449,7 @@ public class ImportJobResultStore(
         }
         catch (Exception e)
         {
-            logger.LogError(e, e.Message);
+            logger.LogError(e, "Finding stale import jobs whose commit had started failed");
             return Result.FailNotNull<List<StaleCommittingJob>>(ErrorCodes.UnknownError, e.Message);
         }
     }
@@ -473,7 +475,7 @@ public class ImportJobResultStore(
         }
         catch (Exception e)
         {
-            logger.LogError(e, e.Message);
+            logger.LogError(e, "Saving the reconciled result of import job {JobId} failed", jobIdentifier);
             return Result.Fail<bool>(ErrorCodes.UnknownError, e.Message);
         }
     }

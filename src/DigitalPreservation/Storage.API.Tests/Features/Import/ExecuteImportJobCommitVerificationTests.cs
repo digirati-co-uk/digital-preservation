@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Amazon.S3;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.Import;

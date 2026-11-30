@@ -117,6 +117,25 @@ public class ImportJobResultStoreCommitTests(DatabaseFixture fixture)
     }
 
     [Fact]
+    public async Task The_Reap_Does_Not_Fail_A_Job_Whose_Commit_Started_After_It_Was_Read()
+    {
+        // The SQL's own guard (AND commit_started IS NULL): the reap read the job before its commit
+        // started, so the C# check on CommitStarted can't see it, but the UPDATE must still refuse.
+        await using var dbContext = fixture.CreateNewStorageContext();
+        var (job, _) = BuildJob(DateTime.UtcNow.AddMinutes(-15), commitStarted: DateTime.UtcNow.AddMinutes(-1));
+        dbContext.ImportJobs.Add(job);
+        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var readBeforeTheCommitStarted = await Reload(job.Id);
+        readBeforeTheCommitStarted.CommitStarted = null;
+        readBeforeTheCommitStarted.CommitTransaction = null;
+
+        var reaped = await CreateStore(dbContext).TryReapStaleRunningJob(readBeforeTheCommitStarted, CancellationToken.None);
+
+        reaped.Should().BeFalse();
+        (await Reload(job.Id)).Active.Should().BeTrue("the commit had started by the time the UPDATE ran");
+    }
+
+    [Fact]
     public async Task The_Inline_Reap_Leaves_A_Stale_Committing_Job_Active_And_Blocking_Its_Group()
     {
         await using var dbContext = fixture.CreateNewStorageContext();

@@ -18,6 +18,10 @@ namespace Storage.API.Features.Import;
 /// Called only from the periodic sweep (<see cref="ImportJobReapService"/>), never at importer
 /// start-up: a new importer starts while the old one may still be committing. The inline reap in
 /// <see cref="IImportJobResultStore.GetActiveJobsForArchivalGroup"/> leaves these jobs alone.
+///
+/// Assumes one Fedora (preservation-ops #441): a transaction URI recorded by one importer is asked
+/// about here, and only the Fedora that issued it knows it. With more than one Fedora behind the load
+/// balancer, a GET could land on another, answer 404, and be read as "finished".
 /// </summary>
 public class ImportJobCommitReconciler(
     IImportJobResultStore importJobResultStore,
@@ -27,6 +31,7 @@ public class ImportJobCommitReconciler(
     Func<TimeSpan, CancellationToken, Task>? delayOverride = null)
 {
     private TimeSpan GiveUpAfter => TimeSpan.FromMinutes(importJobOptions.Value.CommitReconcileGiveUpMinutes);
+    private TimeSpan TransactionCheckTimeout => TimeSpan.FromSeconds(importJobOptions.Value.CommitReconcileTransactionCheckSeconds);
 
     /// <returns>How many jobs were given a final result.</returns>
     public async Task<Result<int>> ReconcileStaleCommits(CancellationToken cancellationToken)
@@ -65,10 +70,18 @@ public class ImportJobCommitReconciler(
         // (404 is usual: Fedora removes a finished transaction soon after its expiry). Anything else -
         // 204 while it's still committing, an error from the request - means ask again next sweep. A
         // GET past the transaction's expiry blocks until the commit ends, which is the wait we want.
+        //
+        // That blocking GET runs on Fedora's HttpClient, whose own timeout is a day (Fedora:TimeoutMinutes),
+        // so it gets a short timeout of its own (#501 review): otherwise one long commit would hold up the
+        // whole sweep on this instance, and a hung one would never reach the give-up check below. Timing
+        // out means the same as a 204: still committing.
         bool finished;
+        using var callTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        callTimeout.CancelAfter(TransactionCheckTimeout);
         try
         {
-            var status = await fedoraClient.GetTransactionHttpStatus(new Transaction { Location = job.CommitTransaction });
+            var status = await fedoraClient.GetTransactionHttpStatus(
+                new Transaction { Location = job.CommitTransaction }, callTimeout.Token);
             finished = FedoraTransactionMonitor.IsTransactionFinished(status);
             if (!finished)
             {
@@ -76,7 +89,13 @@ public class ImportJobCommitReconciler(
                     job.Id, job.CommitTransaction, (int)status);
             }
         }
-        catch (Exception e)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            logger.LogInformation("Import job {JobId}: transaction {Transaction} didn't answer within {Timeout}, so it is still committing; will check again next sweep",
+                job.Id, job.CommitTransaction, TransactionCheckTimeout);
+            finished = false;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogWarning(e, "Import job {JobId}: couldn't ask Fedora about transaction {Transaction}; will check again next sweep",
                 job.Id, job.CommitTransaction);
@@ -104,7 +123,8 @@ public class ImportJobCommitReconciler(
                 "The importer stopped during the commit, and Fedora finished it, but Fedora and S3 disagree: " + verification.Message,
                 verification.NewVersion),
             CommitVerification.ConfirmedNotCommitted => Failed(result,
-                "The importer stopped during the commit, and the commit did not happen: the Archival Group's version didn't change."),
+                "The importer stopped during the commit, and the commit did not happen: the Archival Group's version didn't change. " +
+                "If its next import fails with a 409 from the commit, see docs/internals/wedged-archival-group.md, state 1 (an orphaned version directory)."),
             _ => Failed(result,
                 "The importer stopped during the commit, and the outcome could not be confirmed: the Archival Group's version couldn't be read. " +
                 CommitOutcomeVerifier.RunbookPointer)

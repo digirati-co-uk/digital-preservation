@@ -62,6 +62,13 @@ public interface IFedoraClient
     // Transactions
     Task<Transaction> BeginTransaction();
     Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx);
+
+    /// <summary>
+    /// As <see cref="GetTransactionHttpStatus(Transaction)"/>, but abandoned when
+    /// <paramref name="cancellationToken"/> is cancelled: a GET of a transaction past its expiry blocks
+    /// until the commit ends, which can take far longer than a caller is willing to wait.
+    /// </summary>
+    Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx, CancellationToken cancellationToken);
     Task KeepTransactionAlive(Transaction tx);
     Task CommitTransaction(Transaction tx, CancellationToken cancellationToken);
     Task RollbackTransaction(Transaction tx);

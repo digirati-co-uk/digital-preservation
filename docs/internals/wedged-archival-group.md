@@ -25,6 +25,12 @@ The dev rehearsal of state 1 is recorded on #447.
 You compare three things for the group. `<env>` is `dev`, `test` or `prod`; `<path>` is the Archival
 Group's path under Fedora's root, as in the Storage API's `/repository/<path>`.
 
+Write `<path>` **exactly as it appears in the Fedora URI**: no leading or trailing slash, same case,
+and percent-encoded wherever Fedora encodes it (a space is `%20`, for example). Copy it from the
+group's Fedora URI rather than typing it from its display name. The OCFL object id hashed below is
+`info:fedora/` followed by that same string, so a path written any other way gives a different hash and
+points at an object that doesn't exist.
+
 **1. The OCFL object in S3.** The bucket is `dlip-pres-<env>-fedora`, and Fedora's OCFL root is under
 the prefix `initial/`. Each Archival Group is one OCFL object, at a path made from the SHA-256 of its
 Fedora id:
@@ -49,7 +55,10 @@ from ocfl_object_details where object_id = 'info:fedora/<path>';
 
 `object_root_path` is the same path as `$ROOT` above, without the bucket and `initial/`.
 
-**3. What Fedora reports**, with Fedora's admin credentials (`/preservation/<env>/fedora_admin`):
+**3. What Fedora reports**, with Fedora's admin credentials (`/preservation/<env>/fedora_admin`).
+Fedora's URL is on the **private** load balancer, so it only answers from inside the VPC: run these from
+the bastion, not from your own machine. The Storage API's `Fedora__Root` setting has the URL for each
+environment.
 
 ```bash
 F=https://fedora-<env>.dlip.digirati.io/fcrepo/rest
