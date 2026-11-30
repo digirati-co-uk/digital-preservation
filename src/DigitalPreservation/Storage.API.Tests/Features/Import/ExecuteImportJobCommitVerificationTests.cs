@@ -155,7 +155,7 @@ public class ExecuteImportJobCommitVerificationTests
             .Invokes(() => transaction.CommitStatusCode = commitStatus)
             .Returns(Task.CompletedTask);
         // The transaction itself has already finished by the time this polls it.
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -173,7 +173,7 @@ public class ExecuteImportJobCommitVerificationTests
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Invokes(() => transaction.CommitStatusCode = HttpStatusCode.GatewayTimeout)
             .Returns(Task.CompletedTask);
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -198,7 +198,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction))
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._))
             .ReturnsNextFromSequence(HttpStatusCode.NoContent, HttpStatusCode.Conflict, HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
@@ -207,7 +207,7 @@ public class ExecuteImportJobCommitVerificationTests
             new ExecuteImportJob(JobId, UpdateJobWithNoChanges(), InitialResult()), CancellationToken.None);
 
         result.Value!.Status.Should().Be(ImportJobStates.Completed);
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).MustHaveHappened(3, Times.Exactly);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).MustHaveHappened(3, Times.Exactly);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null)).MustHaveHappened(1, Times.Exactly);
     }
 
@@ -222,7 +222,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.Conflict);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.Conflict);
 
         var result = await CreateHandler().Handle(
             new ExecuteImportJob(JobId, UpdateJobWithNoChanges(), InitialResult()), CancellationToken.None);
@@ -246,7 +246,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction))
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset")).Once()
             .Then.Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
@@ -256,7 +256,7 @@ public class ExecuteImportJobCommitVerificationTests
             new ExecuteImportJob(JobId, UpdateJobWithNoChanges(), InitialResult()), CancellationToken.None);
 
         result.Value!.Status.Should().Be(ImportJobStates.Completed);
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).MustHaveHappened(2, Times.Exactly);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).MustHaveHappened(2, Times.Exactly);
     }
 
     /// <summary>
@@ -273,7 +273,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
         using var alreadyCancelled = new CancellationTokenSource();
@@ -462,7 +462,7 @@ public class ExecuteImportJobCommitVerificationTests
         // A real, definitive answer that the transaction is gone (issue #383's third review: only
         // 404/410 counts - a GET never answers 409, and the fake's own unstubbed default (0) isn't
         // one either, so this must be stubbed for WaitForTransactionToFinish to ever return true).
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -479,7 +479,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -567,7 +567,7 @@ public class ExecuteImportJobCommitVerificationTests
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
         A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
             .Throws(new HttpRequestException("connection reset"));
-        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction)).Returns(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 

@@ -620,7 +620,7 @@ public class ExecuteImportJobHandler(
             {
                 try
                 {
-                    var status = await fedoraClient.GetTransactionHttpStatus(transaction);
+                    var status = await fedoraClient.GetTransactionHttpStatus(transaction, CancellationToken.None);
                     if (FedoraTransactionMonitor.IsTransactionFinished(status))
                     {
                         return true;

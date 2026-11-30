@@ -74,68 +74,105 @@ public class CommitOutcomeVerifier(
     public async Task<CommitVerificationResult> Verify(
         string archivalGroupPathUnderRoot, bool isUpdate, string? sourceVersion, ImportJobResult changes)
     {
-        var everReadSuccessfully = false;
-        string? lastSeenVersion = null;
-        string? lastDisagreement = null;
+        var check = new VerificationCheck(archivalGroupPathUnderRoot, isUpdate, sourceVersion, changes);
         for (var attempt = 1; attempt <= MaxAttempts; attempt++)
         {
-            try
+            var settled = await Attempt(check, attempt);
+            if (settled != null)
             {
-                var versionResult = await fedoraClient.GetArchivalGroupVersion(archivalGroupPathUnderRoot);
-                if (versionResult is { Success: true, Value: not null })
-                {
-                    everReadSuccessfully = true;
-                    var newVersion = versionResult.Value.OcflVersion;
-                    lastSeenVersion = newVersion;
-                    var committed = isUpdate
-                        ? newVersion.HasText() && newVersion != sourceVersion
-                        : newVersion.HasText();
-                    if (committed)
-                    {
-                        lastDisagreement = await FedoraDisagreementOrReadFailure(archivalGroupPathUnderRoot, newVersion!, changes);
-                        if (lastDisagreement == null)
-                        {
-                            return new CommitVerificationResult(CommitVerification.Confirmed, newVersion);
-                        }
-                        logger.LogWarning(
-                            "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: S3 shows {Version} but {Disagreement}",
-                            attempt, MaxAttempts, archivalGroupPathUnderRoot, newVersion, lastDisagreement);
-                    }
-                }
-                else
-                {
-                    logger.LogWarning(
-                        "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: {CodeAndMessage}",
-                        attempt, MaxAttempts, archivalGroupPathUnderRoot, versionResult.CodeAndMessage());
-                }
+                return settled;
             }
-            catch (AmazonS3Exception ex) when (!isUpdate && ex.StatusCode == HttpStatusCode.NotFound)
-            {
-                logger.LogInformation(ex,
-                    "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: the Archival Group still doesn't exist in S3, and the transaction has already finished, so the create never committed",
-                    attempt, MaxAttempts, archivalGroupPathUnderRoot);
-                return new CommitVerificationResult(CommitVerification.ConfirmedNotCommitted);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath} threw",
-                    attempt, MaxAttempts, archivalGroupPathUnderRoot);
-            }
-
             if (attempt < MaxAttempts)
             {
                 await delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), CancellationToken.None);
             }
         }
+        return Conclusion(check);
+    }
 
-        if (lastDisagreement != null)
+    /// <summary>What one call to <see cref="Verify"/> has learned so far, across its attempts.</summary>
+    private sealed class VerificationCheck(
+        string archivalGroupPathUnderRoot, bool isUpdate, string? sourceVersion, ImportJobResult changes)
+    {
+        public string ArchivalGroupPath { get; } = archivalGroupPathUnderRoot;
+        public bool IsUpdate { get; } = isUpdate;
+        public string? SourceVersion { get; } = sourceVersion;
+        public ImportJobResult Changes { get; } = changes;
+        public bool EverReadSuccessfully { get; set; }
+        public string? LastSeenVersion { get; set; }
+        public string? LastDisagreement { get; set; }
+    }
+
+    /// <summary>One attempt: the outcome if it settles the question, or null to try again.</summary>
+    private async Task<CommitVerificationResult?> Attempt(VerificationCheck check, int attempt)
+    {
+        try
         {
-            return new CommitVerificationResult(CommitVerification.FedoraDisagrees, lastSeenVersion,
-                $"S3 shows version {lastSeenVersion} of {archivalGroupPathUnderRoot}, but {lastDisagreement}. {RunbookPointer}");
+            return await ReadAndCompare(check, attempt);
         }
-        return everReadSuccessfully
-            ? new CommitVerificationResult(CommitVerification.ConfirmedNotCommitted, lastSeenVersion)
+        catch (AmazonS3Exception ex) when (!check.IsUpdate && ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            logger.LogInformation(ex,
+                "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: the Archival Group still doesn't exist in S3, and the transaction has already finished, so the create never committed",
+                attempt, MaxAttempts, check.ArchivalGroupPath);
+            return new CommitVerificationResult(CommitVerification.ConfirmedNotCommitted);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath} threw",
+                attempt, MaxAttempts, check.ArchivalGroupPath);
+            return null;
+        }
+    }
+
+    private async Task<CommitVerificationResult?> ReadAndCompare(VerificationCheck check, int attempt)
+    {
+        var versionResult = await fedoraClient.GetArchivalGroupVersion(check.ArchivalGroupPath);
+        if (versionResult is not { Success: true, Value: not null })
+        {
+            logger.LogWarning(
+                "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: {CodeAndMessage}",
+                attempt, MaxAttempts, check.ArchivalGroupPath, versionResult.CodeAndMessage());
+            return null;
+        }
+
+        check.EverReadSuccessfully = true;
+        var newVersion = versionResult.Value.OcflVersion;
+        check.LastSeenVersion = newVersion;
+        if (!HasMoved(check, newVersion))
+        {
+            return null;
+        }
+
+        check.LastDisagreement = await FedoraDisagreementOrReadFailure(check.ArchivalGroupPath, newVersion!, check.Changes);
+        if (check.LastDisagreement == null)
+        {
+            return new CommitVerificationResult(CommitVerification.Confirmed, newVersion);
+        }
+        logger.LogWarning(
+            "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: S3 shows {Version} but {Disagreement}",
+            attempt, MaxAttempts, check.ArchivalGroupPath, newVersion, check.LastDisagreement);
+        return null;
+    }
+
+    /// <summary>
+    /// A new group existing at all, with a version, is committed; an update needs its version to have
+    /// moved past the source version.
+    /// </summary>
+    private static bool HasMoved(VerificationCheck check, string? newVersion) =>
+        newVersion.HasText() && (!check.IsUpdate || newVersion != check.SourceVersion);
+
+    /// <summary>The outcome once every attempt has been used without settling the question.</summary>
+    private static CommitVerificationResult Conclusion(VerificationCheck check)
+    {
+        if (check.LastDisagreement != null)
+        {
+            return new CommitVerificationResult(CommitVerification.FedoraDisagrees, check.LastSeenVersion,
+                $"S3 shows version {check.LastSeenVersion} of {check.ArchivalGroupPath}, but {check.LastDisagreement}. {RunbookPointer}");
+        }
+        return check.EverReadSuccessfully
+            ? new CommitVerificationResult(CommitVerification.ConfirmedNotCommitted, check.LastSeenVersion)
             : new CommitVerificationResult(CommitVerification.CouldNotConfirm);
     }
 
@@ -144,7 +181,7 @@ public class CommitOutcomeVerifier(
     /// 500 from Fedora, a 502 or 503 from the load balancer, a connection failure, or a body that isn't
     /// JSON. S3 has already shown the new version by now, so the outcome must never fall back to
     /// <see cref="CommitVerification.ConfirmedNotCommitted"/>: an exception escaping to the generic
-    /// catch in <see cref="Verify"/> would leave the disagreement unrecorded, and five such attempts
+    /// catch in <see cref="Attempt"/> would leave the disagreement unrecorded, and five such attempts
     /// would report a commit that landed as one that didn't (#501 review).
     /// </summary>
     private async Task<string?> FedoraDisagreementOrReadFailure(string archivalGroupPathUnderRoot, string ocflVersion, ImportJobResult changes)
@@ -165,11 +202,6 @@ public class CommitOutcomeVerifier(
     /// Null when Fedora agrees with S3's <paramref name="ocflVersion"/>, otherwise what differs. A Fedora
     /// read that fails also counts as a disagreement for this attempt: the caller retries, and only the
     /// last attempt's answer is reported.
-    ///
-    /// Beyond the version count, one resource the job changed is checked, in this order: one it added
-    /// (must be there), one it deleted (must be gone), one it renamed (must carry its new name), one it
-    /// patched (must have its new digest). A rename-only or patch-only job therefore gets a resource
-    /// check too (#501 review).
     /// </summary>
     private async Task<string?> FedoraDisagreement(string archivalGroupPathUnderRoot, string ocflVersion, ImportJobResult changes)
     {
@@ -188,17 +220,25 @@ public class CommitOutcomeVerifier(
             return $"Fedora lists {fedoraVersions.Value} version(s)";
         }
 
-        // One resource is enough: Fedora's index commits in a single database transaction, so either
-        // everything the job did is there or none of it is.
+        return await ChangedResourceDisagreement(changes);
+    }
+
+    /// <summary>
+    /// Checks one resource the job changed, in this order: one it added (must be there), one it deleted
+    /// (must be gone), one it renamed (must carry its new name), one it patched (must have its new
+    /// digest). A rename-only or patch-only job therefore gets a resource check too (#501 review).
+    ///
+    /// One resource is enough: Fedora's index commits in a single database transaction, so either
+    /// everything the job did is there or none of it is.
+    /// </summary>
+    private async Task<string?> ChangedResourceDisagreement(ImportJobResult changes)
+    {
         var added = changes.BinariesAdded.Select(b => b.Id)
             .Concat(changes.ContainersAdded.Select(c => c.Id))
             .FirstOrDefault(id => id != null);
         if (added != null)
         {
-            var type = await fedoraClient.GetResourceType(added.GetPathUnderRoot());
-            return type.Success && type.Value != RepositoryTypes.Tombstone
-                ? null
-                : $"{added.GetPathUnderRoot()}, which the import added, isn't in Fedora";
+            return await AddedDisagreement(added.GetPathUnderRoot()!);
         }
 
         var deleted = changes.BinariesDeleted.Select(b => b.Id)
@@ -206,9 +246,7 @@ public class CommitOutcomeVerifier(
             .FirstOrDefault(id => id != null);
         if (deleted != null)
         {
-            var type = await fedoraClient.GetResourceType(deleted.GetPathUnderRoot());
-            var gone = type.ErrorCode == ErrorCodes.NotFound || (type.Success && type.Value == RepositoryTypes.Tombstone);
-            return gone ? null : $"{deleted.GetPathUnderRoot()}, which the import deleted, is still in Fedora";
+            return await DeletedDisagreement(deleted.GetPathUnderRoot()!);
         }
 
         var renamed = changes.BinariesRenamed.Cast<PreservedResource>()
@@ -216,25 +254,45 @@ public class CommitOutcomeVerifier(
             .FirstOrDefault(r => r.Id != null);
         if (renamed != null)
         {
-            var path = renamed.Id!.GetPathUnderRoot();
-            var current = await fedoraClient.GetResourceLightweight(path, null);
-            return current is { Success: true, Value: not null } && current.Value.Name == renamed.Name
-                ? null
-                : $"{path}, which the import renamed to \"{renamed.Name}\", doesn't have that name in Fedora";
+            return await RenamedDisagreement(renamed);
         }
 
         var patched = changes.BinariesPatched.FirstOrDefault(b => b.Id != null);
-        if (patched != null)
-        {
-            var path = patched.Id!.GetPathUnderRoot();
-            var current = await fedoraClient.GetResourceLightweight(path, null);
-            return current is { Success: true, Value: Binary binary }
-                   && (patched.Digest == null || string.Equals(binary.Digest, patched.Digest, StringComparison.OrdinalIgnoreCase))
-                ? null
-                : $"{path}, which the import replaced, doesn't have its new content in Fedora";
-        }
+        return patched == null ? null : await PatchedDisagreement(patched);
+    }
 
-        return null;
+    private async Task<string?> AddedDisagreement(string path)
+    {
+        var type = await fedoraClient.GetResourceType(path);
+        return type.Success && type.Value != RepositoryTypes.Tombstone
+            ? null
+            : $"{path}, which the import added, isn't in Fedora";
+    }
+
+    private async Task<string?> DeletedDisagreement(string path)
+    {
+        var type = await fedoraClient.GetResourceType(path);
+        var gone = type.ErrorCode == ErrorCodes.NotFound || (type.Success && type.Value == RepositoryTypes.Tombstone);
+        return gone ? null : $"{path}, which the import deleted, is still in Fedora";
+    }
+
+    private async Task<string?> RenamedDisagreement(PreservedResource renamed)
+    {
+        var path = renamed.Id!.GetPathUnderRoot();
+        var current = await fedoraClient.GetResourceLightweight(path, null);
+        return current is { Success: true, Value: not null } && current.Value.Name == renamed.Name
+            ? null
+            : $"{path}, which the import renamed to \"{renamed.Name}\", doesn't have that name in Fedora";
+    }
+
+    /// <summary>Without a recorded digest, only that the binary is still there.</summary>
+    private async Task<string?> PatchedDisagreement(Binary patched)
+    {
+        var path = patched.Id!.GetPathUnderRoot();
+        var current = await fedoraClient.GetResourceLightweight(path, null);
+        var hasNewContent = current is { Success: true, Value: Binary binary }
+                            && (patched.Digest == null || string.Equals(binary.Digest, patched.Digest, StringComparison.OrdinalIgnoreCase));
+        return hasNewContent ? null : $"{path}, which the import replaced, doesn't have its new content in Fedora";
     }
 
     private static bool TryParseVersionNumber(string ocflVersion, out int number)
