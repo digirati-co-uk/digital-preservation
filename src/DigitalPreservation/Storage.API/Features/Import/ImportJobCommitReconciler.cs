@@ -83,16 +83,19 @@ public class ImportJobCommitReconciler(
             var status = await fedoraClient.GetTransactionHttpStatus(
                 new Transaction { Location = job.CommitTransaction }, callTimeout.Token);
             finished = FedoraTransactionMonitor.IsTransactionFinished(status);
-            if (!finished)
+            if (!finished && logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation("Import job {JobId}: transaction {Transaction} still answers {Status}; will check again next sweep",
                     job.Id, job.CommitTransaction, (int)status);
             }
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogInformation("Import job {JobId}: transaction {Transaction} didn't answer within {Timeout}, so it is still committing; will check again next sweep",
-                job.Id, job.CommitTransaction, TransactionCheckTimeout);
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(e, "Import job {JobId}: transaction {Transaction} didn't answer within {Timeout}, so it is still committing; will check again next sweep",
+                    job.Id, job.CommitTransaction, TransactionCheckTimeout);
+            }
             finished = false;
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -162,7 +165,10 @@ public class ImportJobCommitReconciler(
         if (!saved.Value)
         {
             // The runner wrote its own result, or a heartbeat, after all: it was only paused.
-            logger.LogInformation("Import job {JobId} was no longer stale when its reconciled result was saved; keeping its own record", job.Id);
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation("Import job {JobId} was no longer stale when its reconciled result was saved; keeping its own record", job.Id);
+            }
             return false;
         }
         logger.LogWarning("Reconciled interrupted commit of import job {JobId} for {ArchivalGroup}: {Status}{Errors}",

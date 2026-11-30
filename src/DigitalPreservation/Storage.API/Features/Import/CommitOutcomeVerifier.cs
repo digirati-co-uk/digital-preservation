@@ -112,9 +112,12 @@ public class CommitOutcomeVerifier(
         }
         catch (AmazonS3Exception ex) when (!check.IsUpdate && ex.StatusCode == HttpStatusCode.NotFound)
         {
-            logger.LogInformation(ex,
-                "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: the Archival Group still doesn't exist in S3, and the transaction has already finished, so the create never committed",
-                attempt, MaxAttempts, check.ArchivalGroupPath);
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(ex,
+                    "(TX) Commit verification attempt {Attempt}/{MaxAttempts} for {ArchivalGroupPath}: the Archival Group still doesn't exist in S3, and the transaction has already finished, so the create never committed",
+                    attempt, MaxAttempts, check.ArchivalGroupPath);
+            }
             return new CommitVerificationResult(CommitVerification.ConfirmedNotCommitted);
         }
         catch (Exception ex)

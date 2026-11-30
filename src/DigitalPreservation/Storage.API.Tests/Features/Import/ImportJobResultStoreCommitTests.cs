@@ -24,7 +24,7 @@ public class ImportJobResultStoreCommitTests(DatabaseFixture fixture)
 {
     private static readonly Uri Transaction = new("https://fedora.test/fcrepo/rest/fcr:tx/abc");
 
-    private ImportJobResultStore CreateStore(StorageContext dbContext) => new(
+    private static ImportJobResultStore CreateStore(StorageContext dbContext) => new(
         dbContext, NullLogger<ImportJobResultStore>.Instance, Options.Create(new ImportJobOptions()),
         new Converters(
             Options.Create(new FedoraOptions

@@ -578,7 +578,7 @@ public class ImportJobResultStore(
             {
                 entry.State = EntityState.Detached;
             }
-            logger.LogWarning("Import job {JobId} for Archival Group {ArchivalGroup} lost a race to another active job",
+            logger.LogWarning(e, "Import job {JobId} for Archival Group {ArchivalGroup} lost a race to another active job",
                 jobIdentifier, importJob.ArchivalGroup);
             return Result.Fail(ErrorCodes.Conflict,
                 $"There is already an active import job for Archival Group {importJob.ArchivalGroup}");
