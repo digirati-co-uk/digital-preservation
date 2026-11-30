@@ -33,7 +33,14 @@ public interface IFedoraClient
     Task<Result<PreservedResource?>> GetResource(string? pathUnderFedoraRoot, Transaction? transaction = null, CancellationToken cancellationToken = default);
     Task<Result<string?>> GetResourceType(string? pathUnderFedoraRoot, Transaction? transaction = null);
     Task<Result<ObjectVersion>> GetArchivalGroupVersion(string? pathUnderFedoraRoot, Transaction? transaction = null);
-    
+
+    /// <summary>
+    /// How many versions Fedora itself lists for a resource (its fcr:versions), as opposed to
+    /// <see cref="GetArchivalGroupVersion"/>, which reads the OCFL inventory in S3. The two disagree
+    /// when Fedora died between OCFL committing a version and its own database committing (issue #459).
+    /// </summary>
+    Task<Result<int>> GetFedoraVersionCount(string? pathUnderFedoraRoot);
+
     // This is the only operation that takes a version
     Task<Result<PreservedResource?>> GetResourceLightweight(string? pathUnderFedoraRoot, string? version, Transaction? transaction = null);
     
@@ -55,6 +62,13 @@ public interface IFedoraClient
     // Transactions
     Task<Transaction> BeginTransaction();
     Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx);
+
+    /// <summary>
+    /// As <see cref="GetTransactionHttpStatus(Transaction)"/>, but abandoned when
+    /// <paramref name="cancellationToken"/> is cancelled: a GET of a transaction past its expiry blocks
+    /// until the commit ends, which can take far longer than a caller is willing to wait.
+    /// </summary>
+    Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx, CancellationToken cancellationToken);
     Task KeepTransactionAlive(Transaction tx);
     Task CommitTransaction(Transaction tx, CancellationToken cancellationToken);
     Task RollbackTransaction(Transaction tx);

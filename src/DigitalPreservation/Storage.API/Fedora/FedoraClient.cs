@@ -264,6 +264,15 @@ internal class FedoraClient(
         return await GetArchivalGroupVersion(uri);
     }
 
+    public async Task<Result<int>> GetFedoraVersionCount(string? pathUnderFedoraRoot)
+    {
+        var uri = converters.GetFedoraUri(pathUnderFedoraRoot);
+        var versions = await GetFedoraVersions(uri);
+        return versions == null
+            ? Result.FailNotNull<int>(ErrorCodes.NotFound, $"Fedora has no versions for {pathUnderFedoraRoot}")
+            : Result.OkNotNull(versions.Length);
+    }
+
 
     public async Task<Result<ArchivalGroup?>> GetValidatedArchivalGroupForImportJob(string pathUnderFedoraRoot, Transaction? transaction = null)
     {
@@ -1197,10 +1206,13 @@ internal class FedoraClient(
         return tx;
     }
 
-    public async Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx)
+    public Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx) =>
+        GetTransactionHttpStatus(tx, CancellationToken.None);
+
+    public async Task<HttpStatusCode> GetTransactionHttpStatus(Transaction tx, CancellationToken cancellationToken)
     {
         var req = MakeHttpRequestMessage(tx.Location, HttpMethod.Get);
-        var response = await httpClient.SendAsync(req);
+        var response = await httpClient.SendAsync(req, cancellationToken);
         return response.StatusCode;
     }
 

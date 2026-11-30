@@ -5,6 +5,7 @@ using DigitalPreservation.Common.Model.Import;
 using DigitalPreservation.Common.Model.Results;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 using Storage.API.Data;
 using Storage.API.Fedora.Model;
 
@@ -275,8 +276,18 @@ public class ImportJobResultStore(
     /// landing between the read above and this write: if either already happened, the WHERE clause
     /// simply matches no rows, and this is a no-op rather than a lost update.
     /// </summary>
-    private async Task<bool> TryReapStaleRunningJob(ImportJobEntity job, CancellationToken cancellationToken)
+    /// <remarks>Internal for tests: the SQL's own <c>commit_started IS NULL</c> guard covers a commit that
+    /// started after <paramref name="job"/> was read, which the check below can't see.</remarks>
+    internal async Task<bool> TryReapStaleRunningJob(ImportJobEntity job, CancellationToken cancellationToken)
     {
+        if (job.CommitStarted != null)
+        {
+            // Issue #444: Fedora may have finished this job's commit after its importer died, so it
+            // isn't failed here. ImportJobCommitReconciler decides its outcome; until then it stays
+            // Active and keeps blocking its Archival Group.
+            return false;
+        }
+
         var abandonedResult = BuildAbandonedResult(job, $"abandoned: no heartbeat since {job.LastHeartbeat:O}");
         if (abandonedResult == null)
         {
@@ -294,6 +305,7 @@ public class ImportJobResultStore(
                 import_job_result_uri = {abandonedResult.Id}
             WHERE id = {job.Id}
               AND active
+              AND commit_started IS NULL
               AND last_heartbeat < now() - {HeartbeatWindow}
             """, cancellationToken);
 
@@ -372,6 +384,100 @@ public class ImportJobResultStore(
         result.DateFinished = DateTime.UtcNow;
         result.Errors = [.. result.Errors ?? [], new Error { Message = reason }];
         return result;
+    }
+
+    public async Task<Result<bool>> RecordCommitStarted(
+        string jobIdentifier, ImportJobResult importJobResult, Uri transaction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var resultJson = JsonSerializer.Serialize(importJobResult);
+            var transactionUri = transaction.ToString();
+            // The database's own clock, as for the heartbeat.
+            var rowsAffected = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE import_jobs
+                SET import_job_result_json = {resultJson},
+                    commit_started = now(),
+                    commit_transaction = {transactionUri}
+                WHERE id = {jobIdentifier} AND active
+                """, cancellationToken);
+            return Result.Ok(rowsAffected > 0);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Recording the commit start of import job {JobId} failed", jobIdentifier);
+            return Result.Fail<bool>(ErrorCodes.UnknownError, e.Message);
+        }
+    }
+
+    public async Task<Result<List<StaleCommittingJob>>> GetStaleCommittingJobs(CancellationToken cancellationToken)
+    {
+        try
+        {
+            // The staleness test is on the database's clock, like the reap's.
+            var staleIds = await dbContext.Database.SqlQuery<string>($"""
+                SELECT id AS "Value" FROM import_jobs
+                WHERE active
+                  AND commit_started IS NOT NULL
+                  AND last_heartbeat < now() - {HeartbeatWindow}
+                """).ToListAsync(cancellationToken);
+            if (staleIds.Count == 0)
+            {
+                return Result.OkNotNull(new List<StaleCommittingJob>());
+            }
+
+            // AsNoTracking: see the comment on the equivalent query in GetActiveJobsForArchivalGroup.
+            var entities = await dbContext.ImportJobs.AsNoTracking()
+                .Where(ij => staleIds.Contains(ij.Id))
+                .ToListAsync(cancellationToken);
+
+            var jobs = new List<StaleCommittingJob>();
+            foreach (var entity in entities)
+            {
+                var importJob = JsonSerializer.Deserialize<ImportJob>(entity.ImportJobJson);
+                var result = entity.ImportJobResultJson == null
+                    ? null
+                    : JsonSerializer.Deserialize<ImportJobResult>(entity.ImportJobResultJson);
+                if (importJob == null || result == null || entity.CommitStarted == null || entity.CommitTransaction == null)
+                {
+                    logger.LogError("Cannot reconcile import job {JobId}: its stored job, result or commit record is missing", entity.Id);
+                    continue;
+                }
+                jobs.Add(new StaleCommittingJob(entity.Id, importJob, result, entity.CommitStarted.Value, entity.CommitTransaction));
+            }
+            return Result.OkNotNull(jobs);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Finding stale import jobs whose commit had started failed");
+            return Result.FailNotNull<List<StaleCommittingJob>>(ErrorCodes.UnknownError, e.Message);
+        }
+    }
+
+    public async Task<Result<bool>> SaveReconciledImportJobResult(
+        string jobIdentifier, ImportJobResult importJobResult, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var resultJson = JsonSerializer.Serialize(importJobResult);
+            var rowsAffected = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE import_jobs
+                SET active = false,
+                    import_job_result_json = {resultJson},
+                    end_time = {importJobResult.DateFinished},
+                    import_job_result_uri = {importJobResult.Id}
+                WHERE id = {jobIdentifier}
+                  AND active
+                  AND commit_started IS NOT NULL
+                  AND last_heartbeat < now() - {HeartbeatWindow}
+                """, cancellationToken);
+            return Result.Ok(rowsAffected > 0);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Saving the reconciled result of import job {JobId} failed", jobIdentifier);
+            return Result.Fail<bool>(ErrorCodes.UnknownError, e.Message);
+        }
     }
 
     public async Task<Result> Heartbeat(string jobIdentifier, CancellationToken cancellationToken)
@@ -463,11 +569,29 @@ public class ImportJobResultStore(
             await dbContext.SaveChangesAsync(cancellationToken);
             return Result.Ok();
         }
+        catch (DbUpdateException e) when (IsOneActiveJobPerArchivalGroupViolation(e))
+        {
+            // The caller's check for an active job raced another request for the same Archival
+            // Group, and that one inserted first (issue #460). Stop tracking the rejected row, so a
+            // later save on this context doesn't try to insert it again.
+            foreach (var entry in e.Entries)
+            {
+                entry.State = EntityState.Detached;
+            }
+            logger.LogWarning(e, "Import job {JobId} for Archival Group {ArchivalGroup} lost a race to another active job",
+                jobIdentifier, importJob.ArchivalGroup);
+            return Result.Fail(ErrorCodes.Conflict,
+                $"There is already an active import job for Archival Group {importJob.ArchivalGroup}");
+        }
         catch (Exception e)
         {
             return Result.Fail(ErrorCodes.UnknownError, e.Message);
         }
     }
+
+    private static bool IsOneActiveJobPerArchivalGroupViolation(DbUpdateException e) =>
+        e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg
+        && pg.ConstraintName == StorageContext.OneActiveImportJobPerArchivalGroupIndexName;
 
     public async Task<Result> SaveImportJobResult(
         string jobIdentifier, 

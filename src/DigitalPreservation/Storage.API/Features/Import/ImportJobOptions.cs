@@ -32,6 +32,21 @@ public class ImportJobOptions
     public int ReapSweepIntervalMinutes { get; set; } = 5;
 
     /// <summary>
+    /// How long <see cref="ImportJobCommitReconciler"/> waits for Fedora to finish an interrupted
+    /// commit before recording that its outcome couldn't be confirmed (issue #444). Long: our largest
+    /// measured commit took 22 minutes, and nothing in Fedora aborts a slow one.
+    /// </summary>
+    public int CommitReconcileGiveUpMinutes { get; set; } = 12 * 60;
+
+    /// <summary>
+    /// How long <see cref="ImportJobCommitReconciler"/> waits for Fedora to answer one GET of an
+    /// interrupted commit's transaction. A GET past the transaction's expiry blocks until the commit
+    /// ends, so not answering in time means it is still committing: the job is checked again next
+    /// sweep. Keeps one long commit from holding up the sweep (#501 review).
+    /// </summary>
+    public int CommitReconcileTransactionCheckSeconds { get; set; } = 60;
+
+    /// <summary>
     /// If the interval were ever configured at or above the window, a live job's own gaps between
     /// heartbeats could be mistaken for abandonment - checked at startup (via ValidateOnStart, where
     /// this is registered) rather than discovered later as jobs failing inexplicably mid-run (issue
