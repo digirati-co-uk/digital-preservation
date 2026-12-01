@@ -8,7 +8,8 @@ other you must never remove anything. This page is how to tell them apart and re
 
 Everything below was rehearsed on 25 November 2026 against the image we deploy
 (`fcrepo/fcrepo:6.5.1-tomcat9`, ocfl-java 2.2.1), with PostgreSQL 14 and a local S3 (LocalStack).
-The dev rehearsal of state 1 is recorded on #447.
+On 1 December 2026, state 1 (made with a hard kill, diagnosed, shown failing with 409, repaired and
+retried) and `fcr:reindex` were tested again on dev. The results are recorded on #447.
 
 ## Before you touch anything
 
@@ -18,7 +19,9 @@ The dev rehearsal of state 1 is recorded on #447.
   while it uploads.
 - **Never delete a version directory that the root inventory lists.** That is a preserved version.
 - **Move, don't delete.** Use `aws s3 mv --recursive` to a prefix outside the OCFL root, such as
-  `quarantine/`, so a mistake can be undone.
+  `quarantine/`, so a mistake can be undone. Nothing reads `quarantine/`. Once the retried import has
+  committed and the three checks below agree on the new version, the quarantined folder is no longer
+  needed and can be deleted. Note the deletion on the incident.
 
 ## Where to look
 
@@ -30,6 +33,11 @@ and percent-encoded wherever Fedora encodes it (a space is `%20`, for example). 
 group's Fedora URI rather than typing it from its display name. The OCFL object id hashed below is
 `info:fedora/` followed by that same string, so a path written any other way gives a different hash and
 points at an object that doesn't exist.
+
+**On Windows, in Git Bash,** run `export MSYS_NO_PATHCONV=1` first. Otherwise Git Bash rewrites
+arguments that start with `/` into Windows paths, and `aws secretsmanager get-secret-value --secret-id
+/preservation/...` fails with "Invalid name". The commands below use `jq`. If it isn't installed,
+`python -c "import json,sys; ..."` does the same job.
 
 **1. The OCFL object in S3.** The bucket is `dlip-pres-<env>-fedora`, and Fedora's OCFL root is under
 the prefix `initial/`. Each Archival Group is one OCFL object, at a path made from the SHA-256 of its
@@ -55,15 +63,24 @@ from ocfl_object_details where object_id = 'info:fedora/<path>';
 
 `object_root_path` is the same path as `$ROOT` above, without the bucket and `initial/`.
 
-**3. What Fedora reports**, with Fedora's admin credentials (`/preservation/<env>/fedora_admin`).
-Fedora's URL is on the **private** load balancer, so it only answers from inside the VPC: run these from
-the bastion, not from your own machine. The Storage API's `Fedora__Root` setting has the URL for each
-environment.
+The database is only reachable through the environment's bastion. The bastion has no `psql`, so use an
+SSH tunnel through it: a database client such as DataGrip with an SSH tunnel to the bastion works.
+Fedora's database is `fedora`. The Storage API's (for `import_jobs`) is a different database.
+
+**3. What Fedora reports**, with Fedora's admin credentials (`/preservation/<env>/fedora_admin`, fields
+`username` and `password`). The Storage API's `Fedora__Root` setting has the URL for each environment.
+On dev, the load balancer in front of Fedora (`dlip-pres-mx-private`) is, despite its name,
+**internet-facing with an IP allow-list**:
+- it answers from the office and Leeds IP ranges on that list, so **run these from an office machine**;
+- it does **not** answer from the bastion, which isn't on the list.
+
+Check the same for test and production before you need it. Use `-I` (a `HEAD` request) when checking a
+file, or `curl` downloads the whole binary just to report a status code.
 
 ```bash
 F=https://fedora-<env>.dlip.digirati.io/fcrepo/rest
 curl -s -u "$FEDORA_USER:$FEDORA_PASS" -H 'Accept: application/n-triples' "$F/<path>/fcr:versions" | grep -c contains   # versions
-curl -s -o /dev/null -w '%{http_code}\n' -u "$FEDORA_USER:$FEDORA_PASS" "$F/<path>/<a file from the last import>"
+curl -s -I -o /dev/null -w '%{http_code}\n' -u "$FEDORA_USER:$FEDORA_PASS" "$F/<path>/<a file from the last import>"
 ```
 
 ## Which state is it?
@@ -83,6 +100,15 @@ How each shows up:
   (Conflict)`. Fedora's log, for both, has
   `ObjectOutOfSyncException: Failed to create a new version of object info:fedora/<path>. Changes are
   out of sync with the current object state.` The message is identical, so never repair from it alone.
+  The 409 doesn't come straight away. ocfl-java only finds the existing `vN+1/` when it starts writing
+  to S3, after the importer has added every file and Fedora has read the staged files back. On dev, a
+  2,796-file import got its 409 17 minutes after it started, and 4 minutes after it requested the
+  commit.
+- **The import that made state 1** usually doesn't say so. When Fedora was killed during the upload
+  on dev, the job recorded `(TX) Fedora transaction commit returned HTTP status 502 (BadGateway) (commit
+  outcome confirmed not committed)`. That's correct (no version was made), but it doesn't mention the
+  partial `vN+1/` left in S3. After any commit that failed or was interrupted, check S3 for an unlisted
+  version folder before the next import of the group.
 - **State 2:** the job fails creating the Archival Group. Fedora's log has `CorruptObjectException:
   Object info:fedora/<path> is missing its root sidecar file`, from `WildcardExceptionMapper`, and
   Fedora answers the `PUT` with 500. It never reaches a commit.
@@ -105,7 +131,9 @@ How each shows up:
 3. Run the import again. It commits vN+1 normally.
 
 No reindex and no restart: Fedora's own index and `ocfl_object_details` never moved off vN.
-Rehearsed: the retry committed, and S3, the database and `fcr:versions` all showed the new version.
+Rehearsed, locally and on dev: the retry committed, and S3, the database and `fcr:versions` all showed
+the new version, with the same inventory digest in S3 and the database. On dev, moving a 10,793-object,
+6.8 GB orphan took about 3 minutes.
 
 ### State 2: move the half-created object aside
 
@@ -135,6 +163,15 @@ No reindex and no restart: nothing about the group ever reached Fedora's databas
    ```bash
    curl -s -o /dev/null -w '%{http_code}\n' -u "$FEDORA_USER:$FEDORA_PASS" -X POST "$F/<path>/fcr:reindex"   # 204
    ```
+   **On a large group, this fails.** Fedora 6.5.1 runs the reindex in a transaction that nothing
+   refreshes. If the reindex takes longer than the session timeout (3 minutes), Fedora's cleanup rolls
+   it back, and the request answers **400** with `cannot be committed because it is in state
+   ROLLING…`. On dev, a 2,797-binary group failed after 5m 45s; a 13-binary group took 6 seconds.
+   The failed attempt is harmless: it rolls back, releases the group's lock and changes nothing. But
+   the group isn't reindexed. For a large group, either:
+   - raise `fcrepo.session.timeout` for the repair (`FC_fcrepo_session_timeout` on Fedora's bootstrap,
+     in milliseconds, which needs a Fedora restart), reindex, then put it back; or
+   - wait for #513, which covers the same timeout cutting short a long commit.
 3. **Check:** `fcr:versions` shows N+1, and a file from the last import answers 200.
 4. **Sort out the import job that died.** Its version landed, so the job's failure is wrong. Don't run
    a create again: the group exists. Before running an update again, check whether the group already
@@ -146,17 +183,23 @@ No restart needed: rehearsed without one.
 ## `fcr:reindex`
 
 `POST /{path}/fcr:reindex` rebuilds Fedora's index entries for one Archival Group from its OCFL
-inventory. It's needed only for state 3. Tried on a group that was already indexed:
+inventory. It's needed only for state 3. Tried on a group that was already indexed, locally and on dev
+(a 13-binary group at v2):
 
 - it answers 204, the group's version count and files are unchanged, and later imports commit
   normally;
 - a second run changes nothing further;
-- the first run **adds** a `…/fcr:metadata` row per binary to `containment` and `simple_search`, which
-  ordinary commits don't write. The Storage API doesn't see them: its search requires a MIME type,
-  which those rows lack, and its wide-container listing looks up children of a container, while these
-  rows' parent is a binary.
+- the first run **adds** a `…/fcr:metadata` row per binary to `containment`, which ordinary commits
+  don't write there. On dev the group went from 23 `containment` rows (none for `fcr:metadata`) to 36
+  (13). `simple_search` was unchanged: ordinary commits already write one `…/fcr:metadata` row per
+  binary there. The Storage API doesn't see the extra rows: its search requires a MIME type, which
+  those rows lack, and its wide-container listing looks up children of a container, while these rows'
+  parent is a binary.
 
-So it's safe to run on a group you're unsure about.
+So it's safe to run on a group you're unsure about, **as long as the group is small enough to reindex
+within Fedora's 3-minute session timeout.** A larger one fails with 400, harmlessly, and isn't
+reindexed: see state 3, step 2. On dev, a 2,797-binary group failed, and its `containment` and
+`simple_search` counts were unchanged afterwards.
 
 ## How ocfl-java writes a version, and why these states exist
 
@@ -176,11 +219,33 @@ step 2 purges the whole object, so state 2 needs a kill. A kill between steps 3 
 ## Rehearsing state 1 on dev
 
 A normal stop lets Fedora roll back and remove what it uploaded, so the rehearsal needs a hard kill
-during the upload. ECS sends SIGTERM and kills the task 30 seconds later.
+during the upload.
 
-1. Prepare a test deposit whose commit uploads for well over 30 seconds: a few GB, for example.
-2. Start its import with nothing else running. Watch for `Committing transaction` in Fedora's log, and
-   then for keys appearing under the group's `vN+1/`.
-3. Stop the Fedora task: `aws ecs stop-task --cluster dlip-pres-dev --task <task arn> --reason
-   "#447 rehearsal"`. The upload must still be running 30 seconds later, when ECS kills the task.
-4. Once Fedora is back, follow **Which state is it?** and **State 1** above. Record the result on #447.
+**A hard kill comes about 95 seconds after `stop-task`, not 30.** ECS first removes the task from the
+load balancer and waits out the target group's `deregistration_delay` (30 s on dev). Only then does it
+send SIGTERM. SIGKILL follows after the container's stop timeout (30 s by default). On dev, it was 55 s
+from `stop-task` to SIGTERM, and 97 s to the kill (exit code 137). Fedora keeps committing until the
+kill.
+
+**So the upload must still be running about 95 seconds after you stop the task.** Use a deposit with
+**many files**, not a few large ones:
+- 11 TIFFs totalling 10.4 GB uploaded in about 10 seconds. The commit completed cleanly before the
+  kill, so there was nothing to rehearse.
+- 2,796 files totalling 38.7 GB uploaded for several minutes. The kill left a 10,793-object, 6.8 GB
+  `v4/`.
+
+The group must be inside a folder: the UI won't create a deposit for a group at the repository root.
+
+1. Prepare an update deposit for an existing test group, adding a few thousand files.
+2. Start its import with nothing else running. The importer adds every file first (about 12 minutes for
+   2,796 files). Then Fedora reads the staged files back (a few minutes) before it starts uploading to
+   S3.
+3. Watch the group's `vN+1/` prefix in S3. **As soon as keys appear there**, while the root
+   inventory's `head` is still vN, stop the Fedora task:
+   `aws ecs stop-task --cluster dlip-pres-dev --task <task arn> --reason "#447 rehearsal"`. Polling S3
+   every few seconds with a small script that then calls `stop-task` is the easiest way to get the
+   timing right.
+4. Check the task's container exit code: **137** means it was killed; 143 means it stopped cleanly.
+5. Once Fedora is back, follow **Which state is it?** and **State 1** above. Expect the import job to
+   record "commit outcome confirmed not committed", and the next import of the group to fail with 409
+   about 17 minutes into the import. Record the result on #447.
