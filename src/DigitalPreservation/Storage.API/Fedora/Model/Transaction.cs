@@ -21,10 +21,11 @@ public class Transaction
     /// </summary>
     public HttpStatusCode CommitStatusCode { get; set; }
 
+    /// <summary>
+    /// Set when the commit PUT is sent. From then on a keep-alive's answer means nothing (see
+    /// FedoraClient.KeepTransactionAlive and FedoraTransactionMonitor).
+    /// </summary>
     public bool CommitStarted { get; set; }
-    public bool CommitReturned { get; set; }
-    public bool CancelRequested { get; set; }
-    public bool Cancelled { get; set; }
 
     private volatile bool transactionLost;
 
