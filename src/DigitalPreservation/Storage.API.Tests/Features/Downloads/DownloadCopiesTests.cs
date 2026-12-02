@@ -83,7 +83,64 @@ public class DownloadCopiesTests
                 && r.DestinationKey == "abc123/photo.tiff"
                 && r.ContentType == "image/tiff"), A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
-        A.CallTo(() => s3.DeleteObjectAsync(A<string>._, A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+        // Marked as copying before the copy, unmarked once it is verified; the copy itself is kept.
+        A.CallTo(() => s3.PutObjectAsync(A<PutObjectRequest>.That.Matches(r =>
+                r.BucketName == DownloadsBucket && r.Key == Marker), A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly()
+            .Then(A.CallTo(() => s3.CopyObjectAsync(A<CopyObjectRequest>._, A<CancellationToken>._)).MustHaveHappened())
+            .Then(A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, Marker, A<CancellationToken>._)).MustHaveHappened());
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, "abc123/photo.tiff", A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task A_Copy_Still_Marked_As_Copying_Is_Not_Ready_And_Gets_No_Link()
+    {
+        // #512 review: above 5 GB the copy exists for minutes before its read-back verifies it.
+        TheBucketHolds("abc123/photo.tiff");
+        TheMarkerIsThere();
+
+        (await Copies().IsReady("abc123", CancellationToken.None)).Should().BeFalse();
+        (await Copies().GetLink("abc123", CancellationToken.None)).Should().BeNull();
+        A.CallTo(() => s3.GetPreSignedURLAsync(A<GetPreSignedUrlRequest>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task A_Copy_That_Is_There_And_Not_Marked_Is_Ready()
+    {
+        TheBucketHolds("abc123/photo.tiff");
+
+        (await Copies().IsReady("abc123", CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_Copy_Whose_Verification_Throws_Stays_Marked_So_It_Is_Never_Handed_Out()
+    {
+        // The read-back of a multipart copy fails partway (#512 review): the error reaches the
+        // service's log, the unverified copy is removed by CopyVerified, and the marker stays.
+        A.CallTo(() => s3.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._))
+            .Returns(new GetObjectMetadataResponse { ContentLength = 6L * 1024 * 1024 * 1024 });
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>._, A<CancellationToken>._))
+            .Returns(new InitiateMultipartUploadResponse { UploadId = "upload-1" });
+        A.CallTo(() => s3.GetObjectAsync(A<GetObjectRequest>._, A<CancellationToken>._))
+            .Throws(new IOException("connection reset"));
+
+        var copying = () => Copies().Copy(JobFor(Digest), CancellationToken.None);
+
+        await copying.Should().ThrowAsync<IOException>();
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, "abc123/photo.tiff", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, Marker, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Deleting_A_Download_Removes_Its_Marker_Too()
+    {
+        TheBucketHolds("abc123/photo.tiff");
+
+        await Copies().Delete("abc123", CancellationToken.None);
+
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, "abc123/photo.tiff", A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, Marker, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
     [Fact]
@@ -155,6 +212,13 @@ public class DownloadCopiesTests
     private void CopyReturnsDigest(string hexDigest) =>
         A.CallTo(() => s3.CopyObjectAsync(A<CopyObjectRequest>._, A<CancellationToken>._))
             .Returns(new CopyObjectResponse { ChecksumSHA256 = Convert.ToBase64String(Convert.FromHexString(hexDigest)) });
+
+    private const string Marker = "abc123.copying";
+
+    private void TheMarkerIsThere() =>
+        A.CallTo(() => s3.ListObjectsV2Async(A<ListObjectsV2Request>.That.Matches(r =>
+                r.BucketName == DownloadsBucket && r.Prefix == Marker), A<CancellationToken>._))
+            .Returns(new ListObjectsV2Response { S3Objects = [new S3Object { Key = Marker }] });
 
     private void TheBucketHolds(params string[] keys) =>
         A.CallTo(() => s3.ListObjectsV2Async(A<ListObjectsV2Request>.That.Matches(r =>

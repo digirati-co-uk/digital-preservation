@@ -62,7 +62,13 @@ public class DownloadCopies(
     /// <summary>
     /// Copies the file, then checks the copy's SHA-256 against the file's digest: the one S3 computes
     /// for a single copy, or, above 5 GB, one from reading the multipart copy back (RFC 009, #456).
-    /// A copy that does not match is removed, so a copy that is there is a good one.
+    /// A copy that does not match is removed, so a copy that is there and ready is a good one.
+    ///
+    /// Above 5 GB the copy exists for minutes before it is verified, so it is marked as copying
+    /// (<see cref="MarkerKey"/>) until it passes, and isn't ready or linked while marked (#512
+    /// review). The marker is in S3, not in memory, so it survives a restart of this service and
+    /// holds across instances: a copy whose verification never finished stays marked, is never
+    /// handed out, and expires with the bucket's lifecycle rule.
     /// </summary>
     public async Task Copy(DownloadCopyJob job, CancellationToken cancellationToken)
     {
@@ -76,9 +82,19 @@ public class DownloadCopies(
             MetadataDirective = S3MetadataDirective.REPLACE,
             ContentType = copy.ContentType ?? "application/octet-stream"
         };
+        await s3Client.PutObjectAsync(new PutObjectRequest
+        {
+            BucketName = Bucket,
+            Key = MarkerKey(copy.Id),
+            ContentBody = string.Empty
+        }, cancellationToken);
+
+        // If this throws, the marker stays: whatever is under the id was never verified, so it must
+        // not be handed out. CopyVerified has already removed a multipart copy it couldn't verify.
         var copied = await s3Client.CopyVerified(request, copy.Digest, cancellationToken);
         if (copied.Matches)
         {
+            await s3Client.DeleteObjectAsync(Bucket, MarkerKey(copy.Id), cancellationToken);
             logger.LogInformation("Copied {Digest} for download {Id}{How}", copy.Digest, copy.Id,
                 copied.Multipart ? " (multipart)" : "");
             return;
@@ -89,14 +105,15 @@ public class DownloadCopies(
         await Delete(copy.Id, cancellationToken);
     }
 
+    /// <summary>Ready means there is a copy, and it isn't still being copied or verified.</summary>
     public async Task<bool> IsReady(string id, CancellationToken cancellationToken) =>
-        await FindKey(id, cancellationToken) is not null;
+        await FindKey(id, cancellationToken) is not null && !await IsMarkedCopying(id, cancellationToken);
 
-    /// <summary>A signed link to the copy, or null if there is no copy.</summary>
+    /// <summary>A signed link to the copy, or null if there is no copy, or it isn't verified yet.</summary>
     public async Task<DownloadLink?> GetLink(string id, CancellationToken cancellationToken)
     {
         var key = await FindKey(id, cancellationToken);
-        if (key is null)
+        if (key is null || await IsMarkedCopying(id, cancellationToken))
         {
             return null;
         }
@@ -122,6 +139,22 @@ public class DownloadCopies(
         {
             await s3Client.DeleteObjectAsync(Bucket, key, cancellationToken);
         }
+        await s3Client.DeleteObjectAsync(Bucket, MarkerKey(id), cancellationToken);
+    }
+
+    /// <summary>
+    /// The marker for a copy being made: <c>{id}.copying</c>, beside the copy's <c>{id}/</c> folder
+    /// rather than in it. Ids are letters and digits only, so it can't collide with a copy or another
+    /// id, and <see cref="FindKey"/> never sees it.
+    /// </summary>
+    internal static string MarkerKey(string id) => $"{id}.copying";
+
+    private async Task<bool> IsMarkedCopying(string id, CancellationToken cancellationToken)
+    {
+        var marker = MarkerKey(id);
+        var listing = await s3Client.ListObjectsV2Async(
+            new ListObjectsV2Request { BucketName = Bucket, Prefix = marker, MaxKeys = 1 }, cancellationToken);
+        return listing.S3Objects?.Any(o => o.Key == marker) == true;
     }
 
     private async Task<string?> FindKey(string id, CancellationToken cancellationToken)

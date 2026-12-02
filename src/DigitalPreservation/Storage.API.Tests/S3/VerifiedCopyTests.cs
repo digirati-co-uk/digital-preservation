@@ -134,6 +134,54 @@ public class VerifiedCopyTests
         result.Matches.Should().BeFalse();
         result.Multipart.Should().BeTrue();
         result.CopiedDigest.Should().NotBe(ContentDigest);
+        A.CallTo(() => s3.DeleteObjectAsync(A<string>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();   // a mismatch is the caller's to handle: download removes it, export reports it
+    }
+
+    [Fact]
+    public async Task A_Multipart_Copy_Whose_Read_Back_Throws_Is_Deleted_And_The_Error_Kept()
+    {
+        // #512 review: the copy is complete but unverified, and must not be left looking like a good one.
+        GivenTheSourceIs(Content.Length);
+        A.CallTo(() => s3.GetObjectAsync(A<GetObjectRequest>._, A<CancellationToken>._))
+            .Throws(new IOException("connection reset partway through the read-back"));
+
+        var copying = () => CopyInParts(Request(), ContentDigest);
+
+        await copying.Should().ThrowAsync<IOException>().WithMessage("connection reset*");
+        A.CallTo(() => s3.CompleteMultipartUploadAsync(A<CompleteMultipartUploadRequest>._, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => s3.DeleteObjectAsync("out-bucket", "deposit/big.bin", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task A_Failed_Delete_After_A_Failed_Read_Back_Does_Not_Hide_The_Read_Backs_Error()
+    {
+        GivenTheSourceIs(Content.Length);
+        A.CallTo(() => s3.GetObjectAsync(A<GetObjectRequest>._, A<CancellationToken>._))
+            .Throws(new IOException("connection reset"));
+        A.CallTo(() => s3.DeleteObjectAsync(A<string>._, A<string>._, A<CancellationToken>._))
+            .Throws(new AmazonS3Exception("Access Denied"));
+
+        var copying = () => CopyInParts(Request(), ContentDigest);
+
+        await copying.Should().ThrowAsync<IOException>().WithMessage("connection reset");
+    }
+
+    [Fact]
+    public async Task An_Abort_That_Fails_Does_Not_Hide_Why_The_Copy_Failed()
+    {
+        // #512 review: the abort needs s3:AbortMultipartUpload, which a role may not have.
+        GivenTheSourceIs(Content.Length);
+        A.CallTo(() => s3.CopyPartAsync(A<CopyPartRequest>.That.Matches(r => r.PartNumber == 2), A<CancellationToken>._))
+            .Throws(new AmazonS3Exception("SlowDown"));
+        A.CallTo(() => s3.AbortMultipartUploadAsync(A<AbortMultipartUploadRequest>._, A<CancellationToken>._))
+            .Throws(new AmazonS3Exception("Access Denied"));
+
+        var copying = () => CopyInParts(Request(), ContentDigest);
+
+        await copying.Should().ThrowAsync<AmazonS3Exception>().WithMessage("SlowDown");
     }
 
     [Fact]

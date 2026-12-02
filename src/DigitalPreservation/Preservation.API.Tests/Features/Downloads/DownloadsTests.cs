@@ -132,6 +132,33 @@ public class DownloadsTests
     }
 
     [Fact]
+    public async Task A_File_Over_5_GiB_Gets_Longer_Before_Its_Copy_Is_Given_Up_On()
+    {
+        // #512 review: above 5 GiB the copy isn't ready until it has been read back and verified.
+        // 20 GiB is 15 GiB over, so 15 + 15 = 30 minutes.
+        var id = await ARequest();
+        await Change(id, request =>
+        {
+            request.Size = 20L * 1024 * 1024 * 1024;
+            request.Created = DateTime.UtcNow.AddMinutes(-16);
+        });
+
+        (await Downloads().Get(id, CancellationToken.None)).Value!.Status.Should().Be(DownloadStatus.Copying);
+
+        await Change(id, request => request.Created = DateTime.UtcNow.AddMinutes(-31));
+
+        (await Downloads().Get(id, CancellationToken.None)).Value!.Status.Should().Be(DownloadStatus.Failed);
+    }
+
+    [Theory]
+    [InlineData(1024L, 15)]
+    [InlineData(5L * 1024 * 1024 * 1024, 15)]          // exactly 5 GiB is one copy
+    [InlineData(5L * 1024 * 1024 * 1024 + 1, 16)]      // a byte over: a GiB's allowance, rounded up
+    [InlineData(10L * 1024 * 1024 * 1024, 20)]
+    public void The_Copy_Timeout_Grows_With_The_File_Above_5_GiB(long size, int minutes) =>
+        new DownloadOptions().CopyTimeoutFor(size).Should().Be(TimeSpan.FromMinutes(minutes));
+
+    [Fact]
     public async Task A_Link_Is_Issued_Only_While_Ready_And_Each_One_Is_Recorded()
     {
         var id = await ARequest();

@@ -47,7 +47,10 @@ public static class VerifiedCopy
     /// destination is used, and its content type, metadata and standard headers when its
     /// MetadataDirective is REPLACE; otherwise the source's are carried over, as CopyObject's default
     /// COPY directive would, except for object tags (see <see cref="CopyStandardHeaders"/>). An
-    /// unfinished multipart copy is aborted if anything throws.
+    /// unfinished multipart copy is aborted if anything throws, and a finished one is deleted if
+    /// reading it back to verify it throws, so an unverified copy is never left behind. A copy that
+    /// reads back with the wrong digest is returned with <c>Matches: false</c>: what to do with it is
+    /// the caller's choice (a download removes it; an export reports it).
     /// </summary>
     /// <param name="expectedSha256Hex">The digest the copy must have, as hex (either case).</param>
     /// <param name="singleCopyMaxBytes">For tests: the size above which a multipart copy is used.</param>
@@ -77,8 +80,35 @@ public static class VerifiedCopy
         }
 
         await MultipartCopy(s3Client, request, source, size, PartBytesFor(size, partBytes), cancellationToken);
-        var hashed = await HashObject(s3Client, request.DestinationBucket, request.DestinationKey, cancellationToken);
+        string hashed;
+        try
+        {
+            hashed = await HashObject(s3Client, request.DestinationBucket, request.DestinationKey, cancellationToken);
+        }
+        catch
+        {
+            // The copy is complete but unverified. Don't leave it where it can be mistaken for a
+            // good one (#512 review): a download would be handed out, an export would keep it.
+            await DeleteQuietly(s3Client, request.DestinationBucket, request.DestinationKey);
+            throw;
+        }
         return new VerifiedCopyResult(hashed == expected, hashed, Multipart: true);
+    }
+
+    /// <summary>
+    /// Best-effort cleanup inside a catch: a failure here must never replace the exception that
+    /// got us here, which is the one that explains what went wrong.
+    /// </summary>
+    private static async Task DeleteQuietly(IAmazonS3 s3Client, string bucket, string key)
+    {
+        try
+        {
+            await s3Client.DeleteObjectAsync(bucket, key, CancellationToken.None);
+        }
+        catch
+        {
+            // Ignored: the original exception is rethrown by the caller.
+        }
     }
 
     private static async Task MultipartCopy(IAmazonS3 s3Client, CopyObjectRequest request,
@@ -132,12 +162,22 @@ public static class VerifiedCopy
         }
         catch
         {
-            await s3Client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
+            // Best effort (#512 review): the abort needs s3:AbortMultipartUpload on the destination,
+            // and must never replace the exception that explains the failure. If it doesn't happen,
+            // the parts stay until the bucket's abort-incomplete-multipart-upload rule removes them.
+            try
             {
-                BucketName = request.DestinationBucket,
-                Key = request.DestinationKey,
-                UploadId = upload.UploadId
-            }, CancellationToken.None);
+                await s3Client.AbortMultipartUploadAsync(new AbortMultipartUploadRequest
+                {
+                    BucketName = request.DestinationBucket,
+                    Key = request.DestinationKey,
+                    UploadId = upload.UploadId
+                }, CancellationToken.None);
+            }
+            catch
+            {
+                // Ignored: the original exception is rethrown below.
+            }
             throw;
         }
     }
