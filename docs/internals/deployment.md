@@ -251,17 +251,22 @@ Status as of 2 December 2026:
 | **A.** preservation-ops #85, `support` | Task-retirement alert to Slack, and a 14-day retirement notice (account-wide) | Nothing | Not applied (one stack for the whole account) | | |
 | **B.** preservation-ops #85, per environment | The four `{env}-fedora-*` alarms | Nothing | ✅ applied | – | – |
 | **C.** preservation-ops #89 + #92 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names | **Fedora** | ✅ applied and tested (#92 is applied from its branch, not merged yet) | – (task definition `dlip-pres-test-fedora:5`) | – (`dlip-pres-prod-fedora:6`) |
-| **D.** digital-preservation #505, in a release | Storage API and importer: commit record and reconciler (#444), outcome check (#459), one active job per group (#460). Two migrations | **Storage API, importer** | ✅ deployed and tested (`main`, 30 Nov) | – (runs `v1.4.0`, without #505) | – (runs an image from 27 October) |
+| **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0`: the release brings 46 commits and 2 migrations | – runs an image from 27 October (about `v1.3.4`): the release brings all of `v1.4.0` as well, and **6 migrations**. This is the first full release to production since October |
 | digital-preservation #516 | Runbook corrections | Nothing | Documentation | | |
 
 ### Before any window
 
 - **Merge preservation-ops #92 first,** so `main` matches what dev runs. Group C is applied from `main`, never from a branch.
-- **Turn the importer idle, and check it.** On that environment's Storage API database:
-  ```sql
-  select id, archival_group, last_heartbeat, commit_started from import_jobs where active;
-  ```
-  It should return no rows. An active job with a heartbeat **in the last 10 minutes** is running, so wait for it to finish. Don't rely on the 2-minute check above for this. On dev, a running job's heartbeats were up to 5 minutes apart while it read a large group, and its status showed "waiting" the whole time. Also check that the importer's log is quiet.
+- **Make the importer idle by scaling it to zero for the window.** Checking for no active jobs isn't enough on its own: a job queued during the window would start in the middle of a restart.
+  1. Check nothing is running. On that environment's Storage API database:
+     ```sql
+     select id, archival_group, last_heartbeat, commit_started from import_jobs where active;
+     ```
+     Expect no rows. An active job with a heartbeat **in the last 10 minutes** is running (10 minutes is the heartbeat window), so wait for it to finish.
+  2. Scale the importer down: `aws ecs update-service --cluster dlip-pres-<env> --service dlip-pres-<env>-storage-api-importer --desired-count 0`. Wait until its running count is 0.
+  3. Jobs queued during the window wait in SQS.
+  4. At the end of the window, scale it back up (`--desired-count 1`). The queued jobs then run.
+- **For D, also make the pipeline idle.** D restarts the Pipeline API, which kills any run in progress. On the Preservation API database, `select id, deposit, status from pipeline_run_jobs where status in ('waiting','processing','metadataCreated')` should return no rows.
 - **Tell anyone depositing in that environment.**
 - **Run Terraform from a checkout with LF line endings, or always use `-target`.** From a Windows checkout, an untargeted plan in `infrastructure/<env>/services` also wants to replace the EC2 capacity provider's launch template: CRLF in `user_data`. That change isn't real, so don't apply it.
 
@@ -276,7 +281,7 @@ Status as of 2 December 2026:
 | Before | What must be true |
 |---|---|
 | **Test** | Dev testing is recorded on #441, #442, #444, #447, #448, #459 and #460 (done 1 to 2 Dec). #92 is merged. #516 is reviewed. This plan is agreed |
-| **Production** | On test: C's restart showed one Fedora at a time (the `more-than-one-healthy` alarm stayed OK), the bootstrap logs the S3 timeout, Fedora logs at INFO, a small and a large import complete, and test has run for **a week** with no alarms besides the expected ones. The #460 duplicates query has been run on **production's** Storage API database (see D) |
+| **Production** | On test: C's required forced restart (C, step 6) showed one Fedora at a time, the bootstrap logs the S3 timeout, Fedora logs at INFO, a small and a large import complete, and test has run for **a week** with no alarms besides the expected ones. A week probably includes one real AWS task retirement, the event this work is for. **For D, also:** #491 (the release gate for #434's access conditions) is cleared, and D's pre-checks have been run on **production's** databases |
 
 ### A. The retirement alert (once, account-wide)
 
@@ -300,7 +305,7 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 
 ### C. Fedora: #89 and #92 together (per environment, one restart)
 
-1. **Check the importer is idle** (see above).
+1. **Scale the importer to zero,** after checking nothing is running (see Before any window). Scale it back up after step 6.
 2. From a `main` checkout, in `infrastructure/<env>/services`: `terraform plan -target=module.fedora -out=fedora.tfplan`.
    - **Expect:** the task definition is replaced, and the service updated in place.
    - **The only real differences:** `deployment_minimum_healthy_percent` 100 → 0, `deployment_maximum_percent` 200 → 100, `FC_fcrepo_ocfl_s3_timeout_connection_seconds = 300`, `CATALINA_OPTS` with `-Dfcrepo.log=INFO -Dfcrepo.log.kernel=DEBUG`, and the bootstrap image `…:b693bce…`.
@@ -313,42 +318,79 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
    - Fedora's startup log has `Command line argument: -Dfcrepo.log=INFO` and `-Dfcrepo.log.kernel=DEBUG`;
    - Fedora is healthy behind the load balancer;
    - a small import completes, and Fedora's log shows its `Committing transaction` and `Committed transaction` lines.
-6. **Optional, on test:** force one more restart (`aws ecs update-service --force-new-deployment`) and watch the target health to confirm there's never more than one healthy Fedora (#441).
+6. **Required on test** (the gate for production depends on it): with the importer still scaled to zero, force one more restart (`aws ecs update-service --force-new-deployment`). Watch the target health every few seconds, and confirm there's never more than one healthy Fedora (#441). Step 4's own deployment can't show this, because it may still run under the old settings. On production, this step is optional.
 
-**Rollback** (restarts Fedora again, so do it with the importer idle):
+**Rollback** (restarts Fedora again, so do it with the importer scaled to zero):
 - **Quickest:**
   ```bash
   aws ecs update-service --cluster <cluster> --service <env-fedora> --task-definition <previous revision> \
     --deployment-configuration "maximumPercent=200,minimumHealthyPercent=100"
   ```
-  Then revert the change in preservation-ops, and plan, so Terraform matches again.
+  This restores 100/200 in the same call, so **this rollback deployment itself can briefly run two Fedoras**. That's harmless with the importer idle, but expect the `more-than-one-healthy` alarm. Then revert the change in preservation-ops, and plan, so Terraform matches again.
 - **Or:** revert in preservation-ops first, then plan and apply `-target=module.fedora`.
 - **Partial rollback is possible.** Restoring one of the three settings alone (for example only the log level) means a new commit to the module, then this same procedure.
 
-### D. Storage API and importer: #505 in a release (per environment)
+### D. A release that includes #505 (per environment)
 
-1. **Make a release** that includes #505: tag `main` (for example `v1.5.0`). The build pushes images tagged with the commit SHA and the version.
-2. **Before deploying, on that environment's Storage API database, run #460's duplicates query:**
+**D is a full release, not a two-service change.** `deploy.yml` deploys **seven** services: the Storage API, the importer, the Preservation API, the Preservation UI, the IIIF builder, the Pipeline API and the deposit archiver. A release from `main` carries everything merged since each environment's version, not only #505. Since `v1.4.0`, that's 46 commits, including:
+- the IIIF projection (#499, #503);
+- entered extents (#510);
+- the virus check change (#509), which can end a pipeline run `completedWithErrors`.
+
+**Test and production are different starting points:**
+
+| | Runs now | The release brings | Migrations it runs | Gate |
+|---|---|---|---|---|
+| **Test** | `v1.4.0` | 46 commits, including #505 | 2 (Storage API) | This plan agreed |
+| **Production** | An image from 27 October, about `v1.3.4` | All of `v1.4.0` too, including access conditions (#434) and downloads (#483) | **6** (3 Storage API, 3 Preservation API) | **#491** cleared (#434's release gate), plus the week on test |
+
+**Can the old code run against each migration's schema?** This decides whether a rollback can leave a migration in place.
+
+| API | Migration | First in | What it does | Old code against it |
+|---|---|---|---|---|
+| Storage | `Add LastHeartbeat to ImportJob` | `v1.4.0` | Nullable column `import_jobs.last_heartbeat` | ✅ ignores it |
+| Storage | `Add CommitStarted to ImportJob` | #505 | Nullable columns `commit_started`, `commit_transaction` | ✅ ignores them |
+| Storage | `Add one active import job per Archival Group index` | #505 | Unique partial index on active `import_jobs`. **Ends existing duplicate active jobs first** | ✅ its own check still answers 409. Only a true race gets a 500 instead, which is no worse than before |
+| Preservation | `SuppressSeedArchivalGroupEvent` | `v1.4.0` | Data only: sets `suppressed = true` on the seed event row (`id = -1`) | ✅ no schema change |
+| Preservation | `PipelineRunJobsOneActivePerDeposit` | `v1.4.0` | Unique partial index: one active pipeline run per deposit. **No clean-up step: if production already has duplicates, the migration fails and the Preservation API won't start** | ✅ once it's in place: a second active run for a deposit is refused (a 500 for the old code). **Run the pre-check below first** |
+| Preservation | `AddDownloadRequests` | `v1.4.0` | New table `download_requests` | ✅ ignores it |
+
+So **rolling back leaves all six migrations in place.** Don't run any `Down` migration without a specific reason.
+
+**Steps:**
+1. **Make the release:** tag `main` (for example `v1.5.0`). The build pushes every service's image, tagged with the commit SHA and the version.
+2. **Pre-checks on that environment's databases. Expect no rows from either:**
    ```sql
+   -- Storage API: duplicates that #505's migration will end as completedWithErrors. Look at each one first.
    select archival_group, count(*), array_agg(id order by received) as job_ids
    from import_jobs where active group by archival_group having count(*) > 1;
-   ```
-   Any rows are jobs the migration will end as `completedWithErrors`, so look at each one first.
-3. **Note what's running now, for rollback:**
-   - test: `v1.4.0`;
-   - production: the `production` tag, digests `sha256:e7431b19…` (Storage API) and `sha256:c9b1811c…` (importer).
-4. **Check the importer is idle.** This deployment restarts it **with the old code**, which can't reconcile an import it kills.
-5. **Deploy** the release to the environment with `deploy.yml` (manual `workflow_dispatch`). The Storage API runs both migrations at startup.
-6. **Check:**
-   - the Storage API log has `Running migrations: …Add CommitStarted to ImportJob,…Add one active import job per Archival Group index`, then `Starting ImportJobReapService`;
-   - `select indexdef from pg_indexes where indexname = 'ix_import_jobs_archival_group_one_active'` shows `CREATE UNIQUE INDEX … (archival_group) WHERE active`;
-   - a small import completes;
-   - during its commit, `import_jobs.commit_started` and `commit_transaction` are set.
 
-**Rollback:**
-- Redeploy the previous image (step 3) with `deploy.yml`, or by re-tagging it with the environment's name and forcing a new deployment.
-- **Leave the migrations in place.** `commit_started` and `commit_transaction` are nullable columns that the old code ignores. The unique index stays, and the old code still refuses a second active job with its own check and a 409. Only a true race would get a 500 instead of a 409, which is no worse than before.
-- Don't run the `Down` migrations unless there's a specific reason.
+   -- Preservation API (production only: test already has this migration). Any rows will stop the migration.
+   select deposit, count(*) from pipeline_run_jobs
+   where status in ('waiting','processing','metadataCreated') group by deposit having count(*) > 1;
+   ```
+3. **Keep the rollback images. On production, this is essential.**
+   - Every production image carries **only** the `production` tag, and each repository's lifecycle rule **expires untagged images 30 days after they were pushed**. The current production images were pushed on 27 October.
+   - So when the release takes the `production` tag, today's images become **untagged, and are already old enough to expire straight away**.
+   - **Before deploying, give each of the seven a second tag,** for example `rollback-production-2026-12`.
+   - On test, the current images keep their `1.4.0` tag, so nothing extra is needed.
+4. **Make the importer and the pipeline idle** (see Before any window). This deployment restarts them **with the old code still running the import**, and the old code can't reconcile an import it kills.
+5. **Deploy** the release to the environment with `deploy.yml` (manual `workflow_dispatch`). The two APIs run their migrations at startup.
+   - **The deposit archiver is a Lambda.** Re-tagging its image doesn't update it (see the caution in The deployment). Check whether the release changes it. If it does, update the Lambda's image as a separate step.
+6. **Check:**
+   - each API's log has `Running migrations: …` listing the expected migrations;
+   - the Storage API logs `Starting ImportJobReapService`;
+   - `select indexdef from pg_indexes where indexname = 'ix_import_jobs_archival_group_one_active'` shows `CREATE UNIQUE INDEX … (archival_group) WHERE active`;
+   - all seven services are running their new images;
+   - the UI loads;
+   - a small import and a small pipeline run complete;
+   - during the import's commit, `import_jobs.commit_started` and `commit_transaction` are set.
+
+**Rollback:** redeploy the previous images, all seven together:
+- **test:** `1.4.0`;
+- **production:** the `rollback-production-…` tag from step 3.
+
+Use `deploy.yml`, or re-tag each image with the environment's name and force a new deployment of each service. Leave the migrations in place, as above.
 
 ### Restarts and running imports
 
@@ -362,7 +404,8 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 
 | Step | Who |
 |---|---|
-| Agree this plan | Brian and Frank |
+| Agree this plan | Brian, Frank and Tom |
+| Agree each production window (A to D) with Leeds | *(to agree: who at Leeds signs off the window)* |
 | Merge preservation-ops #92 | *(reviewer to fill in)* |
 | A and B | *(to agree)* |
 | C on test, then production | *(to agree)*, with the second person watching the alarms |
