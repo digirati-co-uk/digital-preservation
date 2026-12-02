@@ -247,14 +247,14 @@ public class DerivedAccessConditionsWriterTests
     {
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-range-statement.xml");
         metsManager.SetAccessRestrictionsByPath(fullMets, "", ["PA1"]);
-        PutAInARange(fullMets, null, TestProfiles.PreservationOnly);
+        PutAInARange(fullMets, null, TestProfiles.OutOfCopyright);
         await metsManager.WriteMets(fullMets);
 
-        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), Statement).Should().Equal(TestProfiles.PreservationOnly);
-        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), "tier").Should().Equal("2");
+        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), Statement).Should().Equal(TestProfiles.OutOfCopyright);
+        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), "tier").Should().Equal("0");
         var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
         parsed.LogicalStructures.Single().Ranges.Single().OtherAccessConditions
-            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.PreservationOnly, ["tier"] = "2" });
+            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.OutOfCopyright, ["tier"] = "0" });
         AssertDerivedInvariant(parsed, provider.Profile!);
     }
 
@@ -545,7 +545,7 @@ public class DerivedAccessConditionsWriterTests
         // dropdown; by the time it is saved the profile is back. The save must not read the
         // missing field as "clear the statement".
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-statement-not-in-form.xml");
-        SetStatement(fullMets, "objects", TestProfiles.PreservationOnly);
+        SetStatement(fullMets, "objects", TestProfiles.OutOfCopyright);
         await metsManager.WriteMets(fullMets);
         var rights = TypedConditions(metsUri, "DMD_objects", "use and reproduction");
         rights.Should().ContainSingle();
@@ -553,9 +553,9 @@ public class DerivedAccessConditionsWriterTests
         var changes = new ModsChanges(["PA1"], RightsChoice.LeaveUnchanged, null, [], null, StatementInForm: false);
         (await SaveDialogue(metsUri, "objects", changes)).Success.Should().BeTrue();
 
-        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.PreservationOnly);
+        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.OutOfCopyright);
         TypedConditions(metsUri, "DMD_objects", "use and reproduction").Should().Equal(rights);
-        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("2");
+        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("0");
     }
 
     [Fact]
