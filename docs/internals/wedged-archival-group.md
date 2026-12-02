@@ -104,11 +104,22 @@ How each shows up:
   to S3, after the importer has added every file and Fedora has read the staged files back. On dev, a
   2,796-file import got its 409 17 minutes after it started, and 4 minutes after it requested the
   commit.
-- **The import that made state 1** usually doesn't say so. When Fedora was killed during the upload
-  on dev, the job recorded `(TX) Fedora transaction commit returned HTTP status 502 (BadGateway) (commit
-  outcome confirmed not committed)`. That's correct (no version was made), but it doesn't mention the
-  partial `vN+1/` left in S3. After any commit that failed or was interrupted, check S3 for an unlisted
-  version folder before the next import of the group.
+- **The import that made state 1** says it may have. When an update's commit is confirmed not to
+  have happened, the job's error now ends with a pointer here (#518):
+  - for an update: `…(commit outcome confirmed not committed). If the Archival Group's next import fails
+    with a 409 from the commit, the interrupted commit may have left an orphaned version directory in S3:
+    see docs/internals/wedged-archival-group.md, state 1 (#447)`;
+  - for a create: the same, but pointing at **state 2**.
+
+  This covers the importer (a connection error, a cancelled commit `PUT`, or a 502, 503 or 504 from the
+  load balancer) and the reconciler.
+  - It's a warning, not a diagnosis. The pointer appears whether or not files were left behind, so
+    check S3 before the next import of the group.
+  - A job that ended "could not be confirmed" gets no pointer, but can still have left files. After any
+    failed or interrupted commit, look for an unlisted version folder.
+  - Jobs from before #518 was deployed say only "confirmed not committed". For example, the dev
+    rehearsal's job recorded `(TX) Fedora transaction commit returned HTTP status 502 (BadGateway)
+    (commit outcome confirmed not committed)`.
 - **State 2:** the job fails creating the Archival Group. Fedora's log has `CorruptObjectException:
   Object info:fedora/<path> is missing its root sidecar file`, from `WildcardExceptionMapper`, and
   Fedora answers the `PUT` with 500. It never reaches a commit.

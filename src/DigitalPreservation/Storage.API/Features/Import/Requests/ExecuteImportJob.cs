@@ -444,7 +444,8 @@ public class ExecuteImportJobHandler(
                 var confirmation = outcome.Outcome == CommitVerification.ConfirmedNotCommitted
                     ? "confirmed not committed"
                     : "could not be confirmed";
-                var message = $"(TX) Unable to commit Fedora transaction: duration {errorTime.TotalSeconds} seconds: {e.Message} (commit outcome {confirmation})";
+                var message = $"(TX) Unable to commit Fedora transaction: duration {errorTime.TotalSeconds} seconds: {e.Message} (commit outcome {confirmation})" +
+                              NotCommittedPointer(outcome);
                 logger.LogError(e, message);
                 return await FailEarly(message, rollback: false);
             }
@@ -472,7 +473,8 @@ public class ExecuteImportJobHandler(
                         ? "confirmed not committed"
                         : "could not be confirmed";
                     return await FailEarly(
-                        $"(TX) Fedora transaction commit outcome {confirmation} after the monitor cancelled the commit PUT",
+                        $"(TX) Fedora transaction commit outcome {confirmation} after the monitor cancelled the commit PUT" +
+                        NotCommittedPointer(outcome),
                         rollback: false);
                 }
                 if (logger.IsEnabled(LogLevel.Information))
@@ -517,7 +519,8 @@ public class ExecuteImportJobHandler(
                         : "could not be confirmed";
                     return await FailEarly(
                         $"(TX) Fedora transaction commit returned HTTP status {(int)transaction.CommitStatusCode} " +
-                        $"({transaction.CommitStatusCode}) (commit outcome {gatewayConfirmation})",
+                        $"({transaction.CommitStatusCode}) (commit outcome {gatewayConfirmation})" +
+                        NotCommittedPointer(gatewayOutcome),
                         rollback: false);
                 }
 
@@ -541,7 +544,14 @@ public class ExecuteImportJobHandler(
             return await FailEarly("Import job failed: " + e.Message);
         }
 
-        
+        // Only for a confirmed "not committed": Fedora is unchanged, but a commit cut short during its
+        // upload can leave files in S3 that block the next attempt (#447). "Could not be confirmed"
+        // gets nothing, because there's no evidence either way.
+        string NotCommittedPointer(CommitVerificationResult outcome) =>
+            outcome.Outcome == CommitVerification.ConfirmedNotCommitted
+                ? ". " + CommitOutcomeVerifier.NotCommittedRunbookPointer(importJob.IsUpdate)
+                : string.Empty;
+
         async Task<Result<ImportJobResult>> FailEarly(string? errorMessage, string? errorCode = ErrorCodes.UnknownError, bool rollback = true)
         {
             await timer.DisposeAsync();

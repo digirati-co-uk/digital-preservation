@@ -57,6 +57,20 @@ public class CommitOutcomeVerifier(
     public const string RunbookPointer =
         "The Archival Group needs checking: see docs/internals/wedged-archival-group.md, state 3 (#447)";
 
+    /// <summary>
+    /// For a commit confirmed not to have happened. Nothing changed in Fedora, but a commit cut short
+    /// during its upload can leave files in S3 that block the next attempt. For an update, that's an
+    /// orphaned version directory (state 1), and the next import fails with a 409. For a create,
+    /// it's a half-created object (state 2), and creating the group again fails with a 500. Both
+    /// the importer and the reconciler add this, so the job's own error says what to check
+    /// (#447: rehearsed on dev, where the job said "confirmed not committed" and nothing more).
+    /// </summary>
+    public static string NotCommittedRunbookPointer(bool isUpdate) => isUpdate
+        ? "If the Archival Group's next import fails with a 409 from the commit, the interrupted commit may have " +
+          "left an orphaned version directory in S3: see docs/internals/wedged-archival-group.md, state 1 (#447)"
+        : "If creating the Archival Group again fails with a 500, the interrupted commit may have left a " +
+          "half-created object in S3: see docs/internals/wedged-archival-group.md, state 2 (#447)";
+
     private readonly Func<TimeSpan, CancellationToken, Task> delay = delayOverride ?? Task.Delay;
 
     /// <summary>
