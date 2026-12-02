@@ -182,6 +182,8 @@ public class ExecuteImportJobCommitVerificationTests
 
         result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("confirmed not committed"));
+        result.Value!.Errors.Should().Contain(e => e.Message!.Contains("wedged-archival-group.md, state 1"),
+            "an update cut short can leave an orphaned version directory (#447)");
         A.CallTo(() => fedoraClient.RollbackTransaction(A<Transaction>._)).MustNotHaveHappened();
     }
 
@@ -229,6 +231,8 @@ public class ExecuteImportJobCommitVerificationTests
 
         result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("could not be confirmed"));
+        result.Value!.Errors.Should().NotContain(e => e.Message!.Contains("wedged-archival-group.md, state"),
+            "an unconfirmed outcome is no evidence of an orphaned version, so it gets no state 1 or 2 pointer (#447)");
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(A<string>._, A<Transaction>._)).MustNotHaveHappened();
     }
 
@@ -297,6 +301,8 @@ public class ExecuteImportJobCommitVerificationTests
 
         result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("confirmed not committed"));
+        result.Value!.Errors.Should().Contain(e => e.Message!.Contains("wedged-archival-group.md, state 1"),
+            "an update cut short can leave an orphaned version directory (#447)");
         A.CallTo(() => fedoraClient.RollbackTransaction(A<Transaction>._)).MustNotHaveHappened();
     }
 
@@ -338,6 +344,9 @@ public class ExecuteImportJobCommitVerificationTests
 
         result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("confirmed not committed"));
+        result.Value!.Errors.Should().Contain(e => e.Message!.Contains("wedged-archival-group.md, state 2"),
+            "a create cut short can leave a half-created object (#447)");
+        result.Value!.Errors.Should().NotContain(e => e.Message!.Contains("state 1"));
         // Genuine evidence once the transaction has finished, not an unconfirmed read - no need to
         // retry the rest of the backoff window.
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null)).MustHaveHappened(1, Times.Exactly);
@@ -384,6 +393,8 @@ public class ExecuteImportJobCommitVerificationTests
         // this read succeeded every time, it just never showed the version moving (issue #383
         // review point 1d).
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("confirmed not committed"));
+        result.Value!.Errors.Should().Contain(e => e.Message!.Contains("wedged-archival-group.md, state 1"),
+            "an update cut short can leave an orphaned version directory (#447)");
         A.CallTo(() => fedoraClient.RollbackTransaction(A<Transaction>._)).MustNotHaveHappened();
         // Polled the full backoff window (ExecuteImportJobHandler.CommitVerificationMaxAttempts)
         // rather than deciding from a single read (issue #383 review point 1).
@@ -488,6 +499,8 @@ public class ExecuteImportJobCommitVerificationTests
 
         result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
         result.Value!.Errors.Should().Contain(e => e.Message!.Contains("confirmed not committed"));
+        result.Value!.Errors.Should().Contain(e => e.Message!.Contains("wedged-archival-group.md, state 1"),
+            "an update cut short can leave an orphaned version directory (#447)");
         A.CallTo(() => fedoraClient.RollbackTransaction(A<Transaction>._)).MustNotHaveHappened();
     }
 

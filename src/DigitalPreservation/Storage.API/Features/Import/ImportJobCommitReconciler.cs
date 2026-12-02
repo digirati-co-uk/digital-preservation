@@ -127,7 +127,7 @@ public class ImportJobCommitReconciler(
                 verification.NewVersion),
             CommitVerification.ConfirmedNotCommitted => Failed(result,
                 "The importer stopped during the commit, and the commit did not happen: the Archival Group's version didn't change. " +
-                "If its next import fails with a 409 from the commit, see docs/internals/wedged-archival-group.md, state 1 (an orphaned version directory)."),
+                CommitOutcomeVerifier.NotCommittedRunbookPointer(job.ImportJob.IsUpdate)),
             _ => Failed(result,
                 "The importer stopped during the commit, and the outcome could not be confirmed: the Archival Group's version couldn't be read. " +
                 CommitOutcomeVerifier.RunbookPointer)

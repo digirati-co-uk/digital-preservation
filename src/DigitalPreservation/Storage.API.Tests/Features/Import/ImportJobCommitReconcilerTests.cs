@@ -321,4 +321,24 @@ public class ImportJobCommitReconcilerTests
 
         saved!.Errors!.Last().Message.Should().Contain("wedged-archival-group.md, state 1");
     }
+
+    /// <summary>
+    /// A create cut short during its upload leaves a half-created object (state 2), not an orphaned
+    /// version, and creating the group again fails with a 500, not a 409 (#447).
+    /// </summary>
+    [Fact]
+    public async Task A_Create_That_Did_Not_Happen_Points_At_Runbook_State_2()
+    {
+        GivenAStaleCommittingJob(isUpdate: false);
+        GivenTheTransactionAnswers(HttpStatusCode.NotFound);
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
+            .Throws(new Amazon.S3.AmazonS3Exception("Not Found") { StatusCode = HttpStatusCode.NotFound });
+
+        await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        saved.Errors!.Last().Message.Should().Contain("did not happen")
+            .And.Contain("wedged-archival-group.md, state 2")
+            .And.NotContain("state 1");
+    }
 }
