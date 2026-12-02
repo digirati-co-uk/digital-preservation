@@ -1,6 +1,6 @@
 {
   "name": "Leeds University Library",
-  "version": "2026-11-19-draft",
+  "version": "2026-12-02-draft",
   "restrictionAxis": {
     "label": "Protected Access Level",
     "values": [
@@ -142,7 +142,7 @@
         "value": "inc-holder-preservation",
         "label": "In Copyright (holder restrictions) - HIGH RISK - PRESERVATION COPIES ONLY",
         "shortLabel": "InC holder, preservation only",
-        "category": "holder-conditions",
+        "category": "high-risk",
         "iiif": "preservation-only",
         "description": "This is to be used in the last instance where a high risk work with restrictions on copying is digitised on preservation grounds to provide a surrogate for access and reduce risk to handling the physical item. This can only apply to donated material and not material held on deposit (as per copyright exception)."
       }
@@ -150,7 +150,7 @@
     "categories": [
       {
         "value": "public-domain",
-        "label": "Out of Copyright (Public Domain / CC0)",
+        "label": "Out of Copyright (Public Domain)",
         "description": "copyright expired based upon UK legislation; copyright holder has waived their rights"
       },
       {
@@ -166,17 +166,12 @@
       {
         "value": "high-risk",
         "label": "In Copyright: Assessed (High Risk)",
-        "description": "determined high risk based upon the Risk Management Framework (RMF)"
+        "description": "determined high risk based upon the Risk Management Framework (RMF); copyright holder restrictions limiting access or reproductions; preservation copies only; permission from copyright holder required prior to access"
       },
       {
         "value": "unassessed",
         "label": "In Copyright: Unassessed",
         "description": "material assumed in copyright upon acquisition / deposit; no assessment of holder or status; copyright holder/estate is not known to be high risk or with specific access conditions at the time of acquisition or deposit; further assessment required prior to publishing online"
-      },
-      {
-        "value": "holder-conditions",
-        "label": "In Copyright: Holder Conditions (High Risk)",
-        "description": "copyright holder restrictions limiting access or reproductions; preservation copies only; permission from copyright holder required prior to access"
       }
     ],
     "iiif": {
@@ -332,7 +327,6 @@
             "medium-risk": "2",
             "high-risk": "2",
             "unassessed": "2",
-            "holder-conditions": "3",
             "__none__": "2",
             "*": "3"
           },

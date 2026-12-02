@@ -309,7 +309,7 @@ public class AccessConditionProfileTests
         matrix = profile.Statements!.Derived[0].Matrix;
         matrix.Remove("*");
         matrix.Remove("__none__");
-        profile.Validate().Should().HaveCount(7, "no restriction at all must resolve for each of the six categories and for no statement")
+        profile.Validate().Should().HaveCount(6, "no restriction at all must resolve for each of the five categories and for no statement")
             .And.AllSatisfy(e => e.Should().Contain("restriction '__none__'"));
 
         profile = Leeds();
