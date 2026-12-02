@@ -75,6 +75,7 @@ function showOwnStatement(value) {
     if (!select) {
         const readOnly = document.getElementById("nonEditableAccessStatement");
         if (readOnly) readOnly.textContent = value ? (findStatement(value)?.label ?? value) : "(none)";
+        showStatementIdentifiers(value);
         return;
     }
     if (value && !Array.from(select.options).some(o => o.value === value)) {
@@ -88,6 +89,23 @@ function showStatementDescription() {
     const target = document.getElementById("accessStatementDescription");
     const chosen = document.getElementById("accessStatementSelect")?.value;
     if (target) target.textContent = findStatement(chosen)?.description ?? "";
+    showStatementIdentifiers(chosen);
+}
+
+// The statement's key (what METS holds) and its identifiers in other systems, by scheme - for Leeds,
+// the EMu Rights SPRIG and IRN. Mirrors ModsMetadataDisplayBuilder.Identifiers (the tree's tooltip).
+function statementIdentifiers(value) {
+    if (!value) return "";
+    const parts = [`Key: ${value}`];
+    for (const [scheme, ids] of Object.entries(findStatement(value)?.externalIds ?? {})) {
+        parts.push(`${scheme}: ${ids.join(', ')}`);
+    }
+    return parts.join(' · ');
+}
+
+function showStatementIdentifiers(value) {
+    const target = document.getElementById("accessStatementIdentifiers");
+    if (target) target.textContent = statementIdentifiers(value);
 }
 
 // ---- What the node will have after saving ---------------------------------------------------

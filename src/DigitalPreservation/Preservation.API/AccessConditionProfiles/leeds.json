@@ -40,7 +40,15 @@
         "label": "Out of Copyright: Public Domain",
         "shortLabel": "Out of copyright",
         "category": "public-domain",
-        "iiif": "out-of-copyright"
+        "iiif": "out-of-copyright",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-166"
+          ],
+          "emu-irn": [
+            "593"
+          ]
+        }
       },
       {
         "value": "inc-low-risk",
@@ -48,7 +56,15 @@
         "shortLabel": "InC low risk",
         "category": "low-risk",
         "iiif": "in-copyright-online",
-        "description": "This statement should be used for material where our copyright risk assessment has determined that it is very low risk and no due diligence is required. This may include unpublished material subject to the 2039 rule, material where we do not know the end copyright date and low risk published material. [Ask Jodie if ok to include 2039 material if we aren't doing this level of due diligence]"
+        "description": "This statement should be used for material where our copyright risk assessment has determined that it is very low risk and no due diligence is required. This may include unpublished material subject to the 2039 rule, material where we do not know the end copyright date and low risk published material. [Ask Jodie if ok to include 2039 material if we aren't doing this level of due diligence]",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4020"
+          ],
+          "emu-irn": [
+            "5837"
+          ]
+        }
       },
       {
         "value": "inc-low-risk-orphan",
@@ -56,7 +72,15 @@
         "shortLabel": "InC low risk, orphan",
         "category": "low-risk",
         "iiif": "orphan-online",
-        "description": "To be applied to non 2039 works where some due diligence efforts have been made"
+        "description": "To be applied to non 2039 works where some due diligence efforts have been made",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4023"
+          ],
+          "emu-irn": [
+            "5840"
+          ]
+        }
       },
       {
         "value": "inc-low-risk-orphan-2039",
@@ -64,7 +88,15 @@
         "shortLabel": "InC low risk, orphan 2039",
         "category": "low-risk",
         "iiif": "orphan-2039-online",
-        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made [Ask Jodie if we need to link to takedown?]"
+        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made [Ask Jodie if we need to link to takedown?]",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4022"
+          ],
+          "emu-irn": [
+            "5839"
+          ]
+        }
       },
       {
         "value": "inc-low-risk-uol",
@@ -72,7 +104,15 @@
         "shortLabel": "InC low risk, UoL",
         "category": "low-risk",
         "iiif": "uol-online",
-        "description": "To be applied to copyright material of UoL (e.g. material derived from the University, it's departments or activities wholly funded by the university, unless explicitly belonging to any other third party) where there are no restrictions and can be put online."
+        "description": "To be applied to copyright material of UoL (e.g. material derived from the University, it's departments or activities wholly funded by the university, unless explicitly belonging to any other third party) where there are no restrictions and can be put online.",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4026"
+          ],
+          "emu-irn": [
+            "5843"
+          ]
+        }
       },
       {
         "value": "inc-medium-risk-terminal",
@@ -80,7 +120,15 @@
         "shortLabel": "InC medium risk, terminal",
         "category": "medium-risk",
         "iiif": "in-copyright-copies",
-        "description": "This statement should be used for material where our copyright risk assessment has determined that it is medium risk and no due diligence has been done."
+        "description": "This statement should be used for material where our copyright risk assessment has determined that it is medium risk and no due diligence has been done.",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4021"
+          ],
+          "emu-irn": [
+            "5838"
+          ]
+        }
       },
       {
         "value": "inc-high-risk",
@@ -88,7 +136,15 @@
         "shortLabel": "InC high risk",
         "category": "high-risk",
         "iiif": "in-copyright-copies",
-        "description": "This statement should be used for material that is assessed as high risk copyright (we would not put it online) but there are no copyright holder or donor restrictions on copying for personal research. We are allowed to copy for research, private study or other purposes permitted by copyright legislation."
+        "description": "This statement should be used for material that is assessed as high risk copyright (we would not put it online) but there are no copyright holder or donor restrictions on copying for personal research. We are allowed to copy for research, private study or other purposes permitted by copyright legislation.",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4018"
+          ],
+          "emu-irn": [
+            "5835"
+          ]
+        }
       },
       {
         "value": "inc-high-risk-orphan",
@@ -96,7 +152,15 @@
         "shortLabel": "InC high risk, orphan",
         "category": "high-risk",
         "iiif": "orphan-copies",
-        "description": "To be applied to non 2039 works where some due diligence efforts have been made and deemed to be high risk (e.g. active or high profile estate)."
+        "description": "To be applied to non 2039 works where some due diligence efforts have been made and deemed to be high risk (e.g. active or high profile estate).",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4025"
+          ],
+          "emu-irn": [
+            "5842"
+          ]
+        }
       },
       {
         "value": "inc-high-risk-orphan-2039",
@@ -104,7 +168,15 @@
         "shortLabel": "InC high risk, orphan 2039",
         "category": "high-risk",
         "iiif": "orphan-2039-copies",
-        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made and deemed to be high risk (e.g. active or high profile estate)"
+        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made and deemed to be high risk (e.g. active or high profile estate)",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4024"
+          ],
+          "emu-irn": [
+            "5841"
+          ]
+        }
       },
       {
         "value": "inc-high-risk-uol",
@@ -112,7 +184,15 @@
         "shortLabel": "InC high risk, UoL",
         "category": "high-risk",
         "iiif": "uol-contact",
-        "description": "To be applied to copyright material of UoL (e.g. material derived from the University, it's departments or activities wholly funded by the university, unless explicitly belonging to any other third party) where there is a higher risk to online publication."
+        "description": "To be applied to copyright material of UoL (e.g. material derived from the University, it's departments or activities wholly funded by the university, unless explicitly belonging to any other third party) where there is a higher risk to online publication.",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4027"
+          ],
+          "emu-irn": [
+            "5844"
+          ]
+        }
       },
       {
         "value": "inc-contractual",
@@ -120,7 +200,15 @@
         "shortLabel": "InC contractual",
         "category": "high-risk",
         "iiif": "contractual",
-        "description": "Ask Jodie if we can have a generic licensing statement to cover scenarios such as Adam Matthew arrangement"
+        "description": "Ask Jodie if we can have a generic licensing statement to cover scenarios such as Adam Matthew arrangement",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4029"
+          ],
+          "emu-irn": [
+            "5846"
+          ]
+        }
       },
       {
         "value": "inc-unassessed",
@@ -144,7 +232,15 @@
         "shortLabel": "InC holder, preservation only",
         "category": "high-risk",
         "iiif": "preservation-only",
-        "description": "This is to be used in the last instance where a high risk work with restrictions on copying is digitised on preservation grounds to provide a surrogate for access and reduce risk to handling the physical item. This can only apply to donated material and not material held on deposit (as per copyright exception)."
+        "description": "This is to be used in the last instance where a high risk work with restrictions on copying is digitised on preservation grounds to provide a surrogate for access and reduce risk to handling the physical item. This can only apply to donated material and not material held on deposit (as per copyright exception).",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4028"
+          ],
+          "emu-irn": [
+            "5845"
+          ]
+        }
       }
     ],
     "categories": [

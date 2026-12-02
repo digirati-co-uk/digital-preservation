@@ -173,7 +173,8 @@ Some choices worth knowing about:
 - **`externalIds`** (on restriction values, statements and derived values) record the same thing's
   identifiers in other systems, by scheme - for Leeds, EMu Rights SPRIGs and IRNs - so a flow that
   starts from EMu (EMu → Goobi) can map them to keys. Within one list an identifier may belong to
-  only one value.
+  only one value. For a statement, the UI shows them with its key, under the dropdown and in the
+  deposit tree's tooltip: `Key: inc-low-risk · emu-sprig: SPRIG-4020 · emu-irn: 5837`.
 - In a matrix, a row or column key may also be `__none__` ("no effective value on or above this
   node") or `*` ("anything a more specific key does not match"). The `*` row and column are what
   give a value outside the vocabulary - a legacy restriction, a statement since removed - a result.
@@ -320,7 +321,8 @@ Tier 2 under `PA1`, and material with holder or donor conditions reaches Tier 3 
 document itself, against an expected table restated from the spreadsheet.
 
 **Open, pending Leeds** (tracked on [issue #433](https://github.com/digirati-co-uk/digital-preservation/issues/433)):
-the statement keys are ours (most statements have no SPRIG yet); two statements have placeholder
+the statement keys are ours, and each now records its EMu SPRIG and IRN (SPRIG-4029, *estate conditions*,
+is assumed to be the contractual statement); two statements have placeholder
 text (contractual restrictions, preservation copies only); the rights mapping is our draft (`InC` for
 in copyright, `InC-RUU` for orphan works rather than the EU-only `InC-OW-EU`, `CNE` for
 unassessed, the Public Domain Mark for out of copyright); the contractual statement is placed under high risk as its label says, though the matrix lists

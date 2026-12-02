@@ -57,6 +57,7 @@ class Select extends Element {
 function openDialogue({ editable = true, own = {}, inherited = {}, effectiveOther = {}, effectiveRights = '' } = {}) {
     const elements = {
         accessStatementDescription: new Element('div'),
+        accessStatementIdentifiers: new Element('div'),
         accessPreviewMets: new Element('div'),
         accessPreviewIiif: new Element('dl')
     };
@@ -109,6 +110,7 @@ function openDialogue({ editable = true, own = {}, inherited = {}, effectiveOthe
             context.updateStatementPreviews();
         },
         tier: () => tier.text,
+        identifiers: () => elements.accessStatementIdentifiers.textContent,
         mets: () => elements.accessPreviewMets.children.map(line => line.textContent),
         iiif: () => elements.accessPreviewIiif.text,
         keptRights: () => (elements.keptRightsNote && !elements.keptRightsNote.hidden ? elements.keptRightsNote.textContent : '')
@@ -392,4 +394,14 @@ test("rights written from the node's own statement are not called old, and nothi
 
     const inherited = openDialogue({ inherited: { statement: 'inc-low-risk' }, effectiveRights: 'InC' });
     assert.equal(inherited.keptRights(), '');
+});
+
+test('the dialogue shows the key of the statement and its identifiers in other systems', () => {
+    const sprig = leeds.statements.values.find(v => v.value === 'inc-low-risk-orphan-2039').externalIds;
+    const expected = `Key: inc-low-risk-orphan-2039 · emu-sprig: ${sprig['emu-sprig'][0]} · emu-irn: ${sprig['emu-irn'][0]}`;
+    assert.equal(openDialogue({ own: { restrictions: ['PA1'], statement: 'inc-low-risk-orphan-2039' } }).identifiers(), expected);
+    assert.equal(openDialogue({ editable: false, own: { statement: 'inc-low-risk-orphan-2039' } }).identifiers(), expected);
+    // A statement the profile does not know still shows its key; no statement shows nothing.
+    assert.equal(openDialogue({ own: { statement: 'from-elsewhere' } }).identifiers(), 'Key: from-elsewhere');
+    assert.equal(openDialogue({ inherited: { statement: 'inc-low-risk' } }).identifiers(), '');
 });
