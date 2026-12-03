@@ -382,7 +382,10 @@ public class Storage(
                     };
                     // need to get these from METS-like
                     wf.ContentType = metadataResponse.Headers.ContentType;
-                    wf.Digest = AwsChecksum.FromBase64ToHex(metadataResponse.ChecksumSHA256);
+                    // Only a SHA-256 of the whole file: a multipart upload's COMPOSITE checksum is not
+                    // the file's digest (RFC 009, decision A; #492).
+                    wf.Digest = AwsChecksum.WholeFileSha256ToHex(
+                        metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType);
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {
