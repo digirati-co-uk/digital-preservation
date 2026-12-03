@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Mets;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -785,5 +786,90 @@ public class MetsManagerTests
         doc.Descendants(XNames.MetsAmdSec)
             .Should().Contain(a => (string?)a.Attribute("ID") == admId,
                 $"expected amdSec with ID='{admId}'");
+    }
+
+    /// <summary>
+    /// RFC 009 decision B (#492): adding a file records which digests it had in the PREMIS fixity's
+    /// messageDigestOriginator, and reading the METS back gives them again.
+    /// </summary>
+    [Fact]
+    public async Task Adding_A_File_Records_Which_Digests_It_Had_And_They_Read_Back()
+    {
+        const string sha = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105";
+        var metsUri = new Uri(new FileInfo("Outputs/mets-digest-sources.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "Digest sources");
+        created.Success.Should().BeTrue();
+
+        var file = new WorkingFile
+        {
+            ContentType = "application/octet-stream",
+            Digest = sha,
+            DigestSource = DigestSources.S3Metadata,
+            LocalPath = "objects/big.bin",
+            Size = 9999,
+            Name = "big.bin",
+            Modified = DateTime.UtcNow,
+            Metadata = [new DigestMetadata { Source = "BagIt", Digest = sha }]
+        };
+        var added = await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!);
+        added.Success.Should().BeTrue(added.ErrorMessage);
+
+        var xml = await System.IO.File.ReadAllTextAsync(metsUri.LocalPath);
+        xml.Should().Contain(">declared: S3 metadata, BagIt</premis:messageDigestOriginator>");
+
+        var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
+        var objectsDir = parsed.PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects);
+        var readBack = objectsDir.Files.Single();
+        readBack.Digest.Should().Be(sha);
+        readBack.DigestOriginator.Should().Be("declared: S3 metadata, BagIt");
+    }
+
+    [Fact]
+    public async Task A_File_Whose_Digest_Sources_Arent_Known_Gets_No_Originator()
+    {
+        var metsUri = new Uri(new FileInfo("Outputs/mets-no-digest-sources.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "No digest sources");
+        var file = new WorkingFile
+        {
+            ContentType = "text/plain",
+            Digest = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105",
+            LocalPath = "objects/readme.txt", Size = 9, Name = "readme.txt", Modified = DateTime.UtcNow
+        };
+        (await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!)).Success.Should().BeTrue();
+
+        (await System.IO.File.ReadAllTextAsync(metsUri.LocalPath)).Should().NotContain("messageDigestOriginator");
+        var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
+        parsed.PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single()
+            .DigestOriginator.Should().BeNull();
+    }
+    /// <summary>
+    /// #528 review: a file preserved with its sources recorded, then exported and added to the METS
+    /// again with the same digest, keeps the sources recorded before as well as gaining new ones.
+    /// </summary>
+    [Fact]
+    public async Task Re_Adding_A_File_With_The_Same_Digest_Keeps_The_Sources_Recorded_Before()
+    {
+        const string sha = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105";
+        var metsUri = new Uri(new FileInfo("Outputs/mets-digest-sources-readd.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "Digest sources, re-added");
+        var first = new WorkingFile
+        {
+            ContentType = "application/octet-stream", Digest = sha, DigestSource = DigestSources.S3,
+            LocalPath = "objects/big.bin", Size = 9999, Name = "big.bin", Modified = DateTime.UtcNow,
+            Metadata = [new DigestMetadata { Source = "BagIt", Digest = sha }]
+        };
+        (await metsManager.HandleSingleFileUpload(metsUri, first, created.Value!.ETag!)).Success.Should().BeTrue();
+
+        var wrapper = (await parser.GetMetsFileWrapper(metsUri)).Value!;
+        var again = new WorkingFile
+        {
+            ContentType = "application/octet-stream", Digest = sha, DigestSource = DigestSources.PlatformVerifiedCopy,
+            LocalPath = "objects/big.bin", Size = 9999, Name = "big.bin", Modified = DateTime.UtcNow
+        };
+        (await metsManager.HandleSingleFileUpload(metsUri, again, wrapper.ETag!)).Success.Should().BeTrue();
+
+        var readBack = (await parser.GetMetsFileWrapper(metsUri)).Value!
+            .PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single();
+        readBack.DigestOriginator.Should().Be("declared: BagIt; observed: S3, Platform verified copy");
     }
 }

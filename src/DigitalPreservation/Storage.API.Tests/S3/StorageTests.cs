@@ -649,6 +649,7 @@ public class StorageTests
         var digest = await DigestOfOneFile(response);
 
         digest.Should().Be(declaredWins ? Declared : HelloWorldHex);
+        lastFile!.DigestSource.Should().Be(declaredWins ? "S3 metadata" : "S3", "decision B records where the digest came from");
     }
 
     [Theory]
@@ -660,6 +661,7 @@ public class StorageTests
         response.Metadata.Add("x-amz-meta-sha256", declared);
 
         (await DigestOfOneFile(response)).Should().BeNull();
+        lastFile!.DigestSource.Should().BeNull();
     }
 
     private async Task<string?> DigestOfOneFile(GetObjectMetadataResponse response)
@@ -674,6 +676,20 @@ public class StorageTests
         var result = await storage.GenerateDepositFileSystem(new Uri("s3://deposits-bucket/deposits/abc123/"), false, null, CancellationToken.None);
 
         result.Success.Should().BeTrue(result.ErrorMessage);
-        return result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single().Digest;
+        lastFile = result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single();
+        return lastFile.Digest;
+    }
+
+    private DigitalPreservation.Common.Model.Transit.WorkingFile? lastFile;
+    [Fact]
+    public async Task GenerateDepositFileSystem_Records_The_Platforms_Own_Label_As_A_Verified_Copy_Not_A_Declaration()
+    {
+        // #528 review: an exported large file carries the platform's label, marked as its own (#527).
+        var response = new GetObjectMetadataResponse();
+        response.Metadata.Add("x-amz-meta-sha256", Declared);
+        response.Metadata.Add("x-amz-meta-sha256-source", "platform-verified-copy");
+
+        (await DigestOfOneFile(response)).Should().Be(Declared);
+        lastFile!.DigestSource.Should().Be("Platform verified copy");
     }
 }

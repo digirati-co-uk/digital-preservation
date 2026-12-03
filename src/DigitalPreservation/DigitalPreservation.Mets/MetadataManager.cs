@@ -114,6 +114,9 @@ public class MetadataManager(PremisManager premisManager, PremisManagerExif prem
         // This will throw if mismatches
         var digestMetadata = workingFile.GetDigestMetadata();
 
+        // Which digests the file had, for the fixity's messageDigestOriginator (RFC 009 decision B, #492).
+        var digestOriginator = DigestSources.Describe(workingFile.GetDigestSources());
+
         var fileFormatMetadata = workingFile.GetFileFormatMetadata();
         if (fileFormatMetadata != null)
         {
@@ -121,6 +124,7 @@ public class MetadataManager(PremisManager premisManager, PremisManagerExif prem
             {
                 fileFormatMetadata.OriginalName = originalName;
             }
+            fileFormatMetadata.DigestOriginator = digestOriginator;
 
             return fileFormatMetadata;
         }
@@ -131,6 +135,7 @@ public class MetadataManager(PremisManager premisManager, PremisManagerExif prem
             Source = Constants.Mets,
             ContentType = workingFile.ContentType,
             Digest = digestMetadata?.Digest ?? workingFile.Digest,
+            DigestOriginator = digestOriginator,
             Size = workingFile.Size,
             OriginalName = originalName, // workingFile.LocalPath
             StorageLocation = null // storageLocation
