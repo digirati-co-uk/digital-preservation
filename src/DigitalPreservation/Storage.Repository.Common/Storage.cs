@@ -7,6 +7,7 @@ using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
 using DigitalPreservation.Utils;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -387,14 +388,14 @@ public class Storage(
                     // (RFC 009, decision A; #492).
                     var observed = AwsChecksum.WholeFileSha256ToHex(
                         metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType);
-                    var declared = observed is null ? metadata?.GetDeclaredSha256() : null;
-                    wf.Digest = observed ?? declared;
-                    // Recorded, and written to the METS, as the digest's source (decision B, #492).
+                    var declared = metadata?.GetDeclaredSha256();
                     // The platform's own label on a verified copy is not a depositor's declaration (#528 review).
-                    wf.DigestSource = observed is not null ? DigestSources.S3
-                        : declared is null ? null
+                    var declaredSource = declared is null ? null
                         : metadata!.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy
                         : DigestSources.S3Metadata;
+                    wf.Digest = observed ?? declared;
+                    // Recorded, and written to the METS, as the digest's source (decision B, #492).
+                    wf.DigestSource = observed is not null ? DigestSources.S3 : declaredSource;
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {
@@ -402,6 +403,19 @@ public class Storage(
                     }
 
                     decorator?.Invoke(wf);
+                    // Both digests, when S3 has its own and the object also declares one (#492, Tom's
+                    // decision): kept as a digest source, so they must agree. Added after the decorator,
+                    // which replaces the file's metadata. A disagreement stops the deposit at the diff;
+                    // it doesn't stop the deposit being read.
+                    if (observed is not null && declared is not null)
+                    {
+                        wf.Metadata.Add(new DigestMetadata
+                        {
+                            Source = declaredSource!,
+                            Digest = declared,
+                            Timestamp = wf.Modified
+                        });
+                    }
                     dir!.Files.Add(wf);
                 }
             }
