@@ -67,8 +67,16 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
     public async Task<IActionResult> OnPostExecuteDiffDirect(
         [FromRoute] string depositId,
         [FromRoute] string importJobId,
-        [FromForm] bool suppressActivityStreamEvent)
+        [FromForm] bool suppressActivityStreamEvent,
+        [FromForm] int notScannedCount,
+        [FromForm] bool confirmNotScanned)
     {
+        if (NotScannedRefusal(notScannedCount, confirmNotScanned) is { } refusal)
+        {
+            TempData[TempDataKeys.Error] = refusal;
+            return Redirect($"/deposits/{depositId}/importjobs/diff");
+        }
+
         // Belt and braces: the checkbox is only rendered under the flag, but a posted form is not
         // where the decision should be trusted from.
         var suppress = suppressActivityStreamEvent && ShowNormaliseMetsIds;
@@ -92,6 +100,17 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         TempData[TempDataKeys.Error] = result.CodeAndMessage();
         return Redirect($"/deposits/{depositId}/importjobs/diff");
     }
+
+    /// <summary>
+    /// RFC 009 decision C (#492): when the diff listed files that weren't fully virus-scanned, the
+    /// checkbox asking to preserve them anyway is required. It's checked here as well as in the
+    /// browser. The API has no such flag, by design: it lists them, and the UI asks.
+    /// </summary>
+    /// <returns>Why the import can't run yet, or null when it can.</returns>
+    public static string? NotScannedRefusal(int notScannedCount, bool confirmNotScanned) =>
+        notScannedCount > 0 && !confirmNotScanned
+            ? $"{notScannedCount} file(s) were not fully virus-scanned. Tick the box to preserve them anyway."
+            : null;
 
     public string? ImportJobId { get; set; }
 

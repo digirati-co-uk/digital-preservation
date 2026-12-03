@@ -249,6 +249,7 @@ public class GetDiffImportJobHandler(
                 return Result.FailNotNull<ImportJob>(ErrorCodes.BadRequest, message);
             }
         }
+        importJob.NotScanned = NotScannedBinaries(binariesToCheck, combinedFilesByBinaryId);
 
         var validateMetsResult = workspace.ValidateImportJob(importJob, combined, existingArchivalGroup);
         if (validateMetsResult.Failure)
@@ -342,4 +343,18 @@ public class GetDiffImportJobHandler(
     /// </summary>
     internal static bool IsRename(string? existingName, string? sourceName) =>
         sourceName.HasText() && existingName != sourceName;
+
+    /// <summary>
+    /// The binaries being added or patched whose virus scan didn't complete: ClamAV skipped them at
+    /// one of its limits (#371). Listed on the import job, not refused (RFC 009 decision C, #492).
+    /// Null when there are none.
+    /// </summary>
+    internal static List<Uri>? NotScannedBinaries(IEnumerable<Binary> binaries, IReadOnlyDictionary<Uri, CombinedFile> combinedFiles)
+    {
+        var ids = binaries
+            .Where(binary => combinedFiles.TryGetValue(binary.Id!, out var file) && file.GetVirusMetadata() is { NotScanned: true })
+            .Select(binary => binary.Id!)
+            .ToList();
+        return ids.Count > 0 ? ids : null;
+    }
 }

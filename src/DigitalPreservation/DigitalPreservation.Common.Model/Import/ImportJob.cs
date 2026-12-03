@@ -148,6 +148,16 @@ public class ImportJob : Resource
     /// <summary>
     /// This cannot change the slug (path) but can change the name - i.e., the dc:title
     /// </summary>
+    /// <summary>
+    /// Binaries to add or patch that weren't fully virus-scanned: ClamAV skipped them at one of its
+    /// limits, such as any file over 2 GB (RFC 009 decision C, #492, from #371). Listed so a person
+    /// can see them before preserving; null when there are none. There is no flag to set: the API
+    /// preserves them like any other file, and it's the UI that asks for confirmation.
+    /// </summary>
+    [JsonPropertyName("notScanned")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<Uri>? NotScanned { get; set; }
+
     [JsonPropertyName("binariesToRename")]
     [JsonPropertyOrder(760)]
     public List<Binary> BinariesToRename { get; set; } = [];
