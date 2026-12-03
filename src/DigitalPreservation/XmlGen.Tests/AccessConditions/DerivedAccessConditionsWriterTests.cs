@@ -161,17 +161,17 @@ public class DerivedAccessConditionsWriterTests
     {
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-statement-inherits.xml");
         metsManager.SetAccessRestrictionsByPath(fullMets, "objects", ["PA1"]);
-        SetStatement(fullMets, "objects", TestProfiles.HolderConditions);       // folder: PA1 x holder-conditions = 3
+        SetStatement(fullMets, "objects", TestProfiles.PreservationOnly);       // folder: PA1 x high-risk = 2
         SetStatement(fullMets, "objects/a.tif", TestProfiles.LowRisk);  // file overrides: PA1 x low-risk = 1
         await metsManager.WriteMets(fullMets);
 
-        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.HolderConditions);
-        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("3");
+        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.PreservationOnly);
+        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("2");
         TypedConditions(metsUri, MetsIds.Dmd("objects/a.tif"), "tier").Should().Equal("1");
 
         var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
         parsed.Files.Single(f => f.LocalPath == "objects/c.tif").EffectiveOtherAccessConditions
-            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.HolderConditions, ["tier"] = "3" });
+            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.PreservationOnly, ["tier"] = "2" });
         AssertDerivedInvariant(parsed, provider.Profile!);
     }
 
@@ -180,12 +180,12 @@ public class DerivedAccessConditionsWriterTests
     {
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-rights-not-input.xml");
         metsManager.SetAccessRestrictionsByPath(fullMets, "objects", ["PA1"]);
-        SetStatement(fullMets, "objects", TestProfiles.HolderConditions);
+        SetStatement(fullMets, "objects", TestProfiles.PreservationOnly);
         metsManager.SetRightsStatementByPath(fullMets, "objects/a.tif", NoCUs);   // a public-domain statement...
         await metsManager.WriteMets(fullMets);
 
-        // ...changes nothing: the file has a chosen input so it gets its own tier, for PA1 x holder-conditions.
-        TypedConditions(metsUri, MetsIds.Dmd("objects/a.tif"), "tier").Should().Equal("3");
+        // ...changes nothing: the file has a chosen input so it gets its own tier, for PA1 x high-risk.
+        TypedConditions(metsUri, MetsIds.Dmd("objects/a.tif"), "tier").Should().Equal("2");
         AssertDerivedInvariant((await parser.GetMetsFileWrapper(metsUri)).Value!, provider.Profile!);
     }
 
@@ -247,14 +247,14 @@ public class DerivedAccessConditionsWriterTests
     {
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-range-statement.xml");
         metsManager.SetAccessRestrictionsByPath(fullMets, "", ["PA1"]);
-        PutAInARange(fullMets, null, TestProfiles.HolderConditions);
+        PutAInARange(fullMets, null, TestProfiles.OutOfCopyright);
         await metsManager.WriteMets(fullMets);
 
-        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), Statement).Should().Equal(TestProfiles.HolderConditions);
-        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), "tier").Should().Equal("3");
+        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), Statement).Should().Equal(TestProfiles.OutOfCopyright);
+        TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), "tier").Should().Equal("0");
         var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
         parsed.LogicalStructures.Single().Ranges.Single().OtherAccessConditions
-            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.HolderConditions, ["tier"] = "3" });
+            .Should().Equal(new Dictionary<string, string> { [Statement] = TestProfiles.OutOfCopyright, ["tier"] = "0" });
         AssertDerivedInvariant(parsed, provider.Profile!);
     }
 
@@ -307,7 +307,7 @@ public class DerivedAccessConditionsWriterTests
     public async Task Setting_a_statement_without_a_statement_axis_is_refused_and_null_is_a_no_op()
     {
         var (_, fullMets) = await CreateMets("Outputs/derived-no-axis.xml");
-        metsManager.SetAccessStatementByPath(fullMets, "objects", null, TestProfiles.HolderConditions).ErrorCode.Should().Be(ErrorCodes.BadRequest);
+        metsManager.SetAccessStatementByPath(fullMets, "objects", null, TestProfiles.PreservationOnly).ErrorCode.Should().Be(ErrorCodes.BadRequest);
         metsManager.SetAccessStatementByPath(fullMets, "objects", null, null).Success.Should().BeTrue();
     }
 
@@ -382,7 +382,7 @@ public class DerivedAccessConditionsWriterTests
     public async Task A_range_with_a_statement_carries_its_rights_statement()
     {
         var (metsUri, fullMets) = await CreateMets("Outputs/statement-rights-range.xml");
-        PutAInARange(fullMets, ["PA1"], TestProfiles.HolderConditions);
+        PutAInARange(fullMets, ["PA1"], TestProfiles.PreservationOnly);
         await metsManager.WriteMets(fullMets);
 
         TypedConditions(metsUri, MetsIds.DmdFromDivId("LOG_ITEM"), "use and reproduction").Should().Equal(InC.ToString());
@@ -432,11 +432,11 @@ public class DerivedAccessConditionsWriterTests
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-own-statement-beats-range.xml");
 
         metsManager.SetAccessRestrictionsByPath(fullMets, "objects", ["PA1"]);
-        SetStatement(fullMets, "objects/a.tif", TestProfiles.HolderConditions);   // 3
+        SetStatement(fullMets, "objects/a.tif", TestProfiles.PreservationOnly);   // 2
         PutAInARange(fullMets, null, TestProfiles.OutOfCopyright);         // the range's 0 must NOT reach it
         await metsManager.WriteMets(fullMets);
 
-        TypedConditions(metsUri, MetsIds.Dmd("objects/a.tif"), "tier").Should().Equal("3");
+        TypedConditions(metsUri, MetsIds.Dmd("objects/a.tif"), "tier").Should().Equal("2");
         AssertDerivedInvariant((await parser.GetMetsFileWrapper(metsUri)).Value!, provider.Profile!);
     }
 
@@ -545,7 +545,7 @@ public class DerivedAccessConditionsWriterTests
         // dropdown; by the time it is saved the profile is back. The save must not read the
         // missing field as "clear the statement".
         var (metsUri, fullMets) = await CreateMets("Outputs/derived-statement-not-in-form.xml");
-        SetStatement(fullMets, "objects", TestProfiles.HolderConditions);
+        SetStatement(fullMets, "objects", TestProfiles.OutOfCopyright);
         await metsManager.WriteMets(fullMets);
         var rights = TypedConditions(metsUri, "DMD_objects", "use and reproduction");
         rights.Should().ContainSingle();
@@ -553,9 +553,9 @@ public class DerivedAccessConditionsWriterTests
         var changes = new ModsChanges(["PA1"], RightsChoice.LeaveUnchanged, null, [], null, StatementInForm: false);
         (await SaveDialogue(metsUri, "objects", changes)).Success.Should().BeTrue();
 
-        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.HolderConditions);
+        TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal(TestProfiles.OutOfCopyright);
         TypedConditions(metsUri, "DMD_objects", "use and reproduction").Should().Equal(rights);
-        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("3");
+        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("0");
     }
 
     [Fact]

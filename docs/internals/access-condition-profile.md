@@ -62,7 +62,7 @@ own list (orphan work under the 2039 rule, low risk, held online; in copyright, 
 the owner, not online...), which says three things at once:
 
 - which **copyright status** it falls under (out of copyright, low risk, medium risk, high risk,
-  unassessed, holder conditions) - their risk assessment;
+  unassessed) - their risk assessment;
 - what the public sees with the item - a IIIF `requiredStatement`, and a `rights` URI (a
   rightsstatements.org or Creative Commons statement) that is also written to METS;
 - together with the **Protected Access Level** (the restriction), the item's **Access Tier** (0-5),
@@ -106,7 +106,7 @@ The top level is the standard model; everything the extension adds is under `sta
 ```jsonc
 {
   "name": "Leeds University Library",          // informational
-  "version": "2026-11-19-draft",               // informational: lets a consumer say which it read
+  "version": "2026-12-02-draft",               // informational: lets a consumer say which it read
   "restrictionAxis": {                         // the standard restriction dropdown
     "label": "Protected Access Level",
     "values": [ { "value": "PA1", "label": "Level 1", "shortLabel": "PA1" }, ... ]  // shortLabel: optional, for the tree
@@ -295,7 +295,7 @@ MASTER.xlsx*:
 | *SPRIGS LIST - NEW*: Condition (the public text) | `iiif` entries' `requiredStatement` (identical texts merged into one entry) |
 | *SPRIGS LIST - NEW*: Notes | statement `description` |
 | *SPRIGS LIST - NEW*: Right number / irn, where they exist | `externalIds` |
-| *Access Control Matrix - MASTER* (v1.0, October 2026) | the categories and the tier matrix |
+| *Access Control Matrix - DEC26* (v1.2, December 2026) | the categories and the tier matrix |
 | *Access Control Logic - MASTER*: tier SPRIGs and IRNs | the tier values' `externalIds` |
 
 Reading the matrix:
@@ -305,13 +305,16 @@ Reading the matrix:
 | `PA1` | `public-domain` | 0 |
 | `PA1` | `low-risk` | 1 |
 | `PA1` | `medium-risk`, `high-risk` or `unassessed` | 2 |
-| `PA1` | `holder-conditions` | 3 |
 | `PA1` | no statement (nothing set, nothing inherited) | 2 - treated as unassessed |
 | `PA1` | a statement the profile does not know | 3 (the `*` cell) |
 | `PA2` or `PA3` | anything | 3 |
 | `PA4` | anything | 4 |
 | `PA-unassessed`, or none | anything | 5 |
 | a value outside the vocabulary | anything | 5 (the `*` row) |
+
+The October matrix (v1.0) had a sixth category, `holder-conditions`, which gave Tier 3 under `PA1`.
+Leeds removed it in v1.2 (December 2026): the *preservation copies only* statement is now `high-risk`,
+Tier 2 under `PA1`, and material with holder or donor conditions reaches Tier 3 by being given `PA2`.
 
 `AccessConditionProfileTests` checks every statement against every restriction, reading the deployed
 document itself, against an expected table restated from the spreadsheet.
