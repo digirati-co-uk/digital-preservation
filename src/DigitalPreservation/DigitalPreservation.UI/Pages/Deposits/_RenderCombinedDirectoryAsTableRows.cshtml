@@ -153,7 +153,7 @@ File is in both
             }
             var virusMetadata = file.GetVirusMetadata();
         }
-        <td aria-label="hash">@file.GetSingleDigest()?[..8]</td>
+        <td aria-label="hash" title="@(file.GetDigestSourcesDescription() is { } digestSources ? "Digest " + digestSources : null)">@file.GetSingleDigest()?[..8]</td>
         <td aria-label="file-size">@StringUtils.FormatFileSize(file.GetSingleSize(), withSpace: true, fallbackIfNull: " - ")</td>
         <td aria-label="content-type">
             @if (contentTypeDisplay != contentType)

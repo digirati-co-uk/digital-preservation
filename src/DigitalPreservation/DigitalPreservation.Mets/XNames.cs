@@ -90,5 +90,6 @@ public static class XNames
     public static readonly XName PremisFixity = premis + "fixity";
     public static readonly XName PremisMessageDigestAlgorithm = premis + "messageDigestAlgorithm";
     public static readonly XName PremisMessageDigest = premis + "messageDigest";
+    public static readonly XName PremisMessageDigestOriginator = premis + "messageDigestOriginator";
 
 }

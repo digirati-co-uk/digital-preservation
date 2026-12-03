@@ -402,6 +402,24 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
         return null;
     }
 
+    /// <summary>
+    /// Which digests this file had (#492): as the METS recorded them, or else from the deposit's own
+    /// sources. A METS digest with nothing else known about it came from a supplied METS.
+    /// </summary>
+    public string? GetDigestSourcesDescription()
+    {
+        if (FileInMets?.DigestOriginator.HasText() is true)
+        {
+            return FileInMets.DigestOriginator;
+        }
+        var sources = FileInDeposit?.GetDigestSources() ?? [];
+        if (sources.Count == 0 && FileInMets?.Digest.HasText() is true)
+        {
+            sources.Add(DigestSources.Mets);
+        }
+        return DigestSources.Describe(sources);
+    }
+
     public List<string> GetDistinctDigests()
     {
         var distinctDigests = new List<string>
@@ -418,6 +436,12 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
         // If Modified > bagItEntry.Timestamp the BagIt digest is stale and should be discarded.
         if (bagItEntry != null && FileInDeposit!.Modified <= bagItEntry.Timestamp)
             distinctDigests.Add(bagItEntry.Digest ?? string.Empty);
+
+        // A declared SHA-256 kept beside S3's own (#492): shown, so a disagreement is visible.
+        distinctDigests.AddRange(FileInDeposit?.Metadata
+            .OfType<DigestMetadata>()
+            .Where(m => m.Source is DigestSources.S3Metadata or DigestSources.PlatformVerifiedCopy)
+            .Select(m => m.Digest ?? string.Empty) ?? []);
 
         return distinctDigests.Where(digest => digest.HasText())
             .Distinct()
