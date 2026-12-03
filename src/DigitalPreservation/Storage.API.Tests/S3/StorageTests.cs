@@ -560,4 +560,66 @@ public class StorageTests
         result.Success.Should().BeTrue();
     }
 
+    /// <summary>
+    /// #492, RFC 009 decision A. A file uploaded in parts with --checksum-algorithm SHA256 has a
+    /// COMPOSITE checksum ("…=-3"). Decoding it threw, and the whole deposit's file listing failed
+    /// ("Unable to get combined directory"). It must instead give that one file no S3 digest, and
+    /// leave the others alone.
+    /// </summary>
+    [Fact]
+    public async Task GenerateDepositFileSystem_Ignores_A_Composite_Sha256_And_Keeps_Full_Object_Ones()
+    {
+        var uri = new Uri("s3://deposits-bucket/deposits/abc123/");
+        A.CallTo(() => s3Client.ListObjectsV2Async(A<ListObjectsV2Request>._, A<CancellationToken>._))
+            .Returns(new ListObjectsV2Response
+            {
+                S3Objects =
+                [
+                    new S3Object { Key = "deposits/abc123/objects/multipart.bin", Size = 20 << 20, LastModified = DateTime.UtcNow },
+                    new S3Object { Key = "deposits/abc123/objects/single.txt", Size = 11, LastModified = DateTime.UtcNow }
+                ]
+            });
+        A.CallTo(() => s3Client.GetObjectMetadataAsync(
+                A<GetObjectMetadataRequest>.That.Matches(r => r.Key.EndsWith("multipart.bin")), A<CancellationToken>._))
+            .Returns(new GetObjectMetadataResponse
+            {
+                ChecksumSHA256 = "28x0Qv2GPhyoiPhdfrpVMFUX7OfLZpJn/7fd0dqxW3M=-3",
+                ChecksumType = ChecksumType.COMPOSITE
+            });
+        A.CallTo(() => s3Client.GetObjectMetadataAsync(
+                A<GetObjectMetadataRequest>.That.Matches(r => r.Key.EndsWith("single.txt")), A<CancellationToken>._))
+            .Returns(new GetObjectMetadataResponse
+            {
+                ChecksumSHA256 = "uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=",
+                ChecksumType = ChecksumType.FULL_OBJECT
+            });
+
+        var result = await storage.GenerateDepositFileSystem(uri, false, null, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        var objects = result.Value!.Directories.Single(d => d.LocalPath == "objects");
+        objects.Files.Single(f => f.LocalPath == "objects/multipart.bin").Digest.Should().BeNull();
+        objects.Files.Single(f => f.LocalPath == "objects/single.txt").Digest
+            .Should().Be("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
+    }
+
+    [Fact]
+    public async Task GetExpectedDigest_Refuses_A_Composite_Sha256_As_Missing_Rather_Than_Throwing()
+    {
+        var origin = new Uri("s3://deposits-bucket/deposits/abc123/objects/multipart.bin");
+        A.CallTo(() => s3Client.GetObjectAttributesAsync(A<GetObjectAttributesRequest>._, A<CancellationToken>._))
+            .Returns(new GetObjectAttributesResponse
+            {
+                Checksum = new Checksum
+                {
+                    ChecksumSHA256 = "28x0Qv2GPhyoiPhdfrpVMFUX7OfLZpJn/7fd0dqxW3M=-3",
+                    ChecksumType = ChecksumType.COMPOSITE
+                }
+            });
+
+        var result = await storage.GetExpectedDigest(origin, null);
+
+        result.Failure.Should().BeTrue();
+        result.ErrorMessage.Should().Contain("does not have SHA256 Checksum");
+    }
 }
