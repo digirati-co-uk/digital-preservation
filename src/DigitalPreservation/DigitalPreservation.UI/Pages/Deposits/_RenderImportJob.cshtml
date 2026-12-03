@@ -42,6 +42,10 @@
             {
                 <li>
                     <svg class="bi" aria-hidden="true"><use xlink:href="#file-earmark-text"/></svg> @binary.Id.GetPathUnderRoot(true)
+                    @if (binary.DigestSources.HasText())
+                    {
+                        <small class="text-secondary" aria-label="digest sources">(digest @binary.DigestSources)</small>
+                    }
                 </li>
             }
         </ul>
@@ -53,6 +57,10 @@
             {
                 <li>
                     <svg class="bi" aria-hidden="true"><use xlink:href="#file-earmark-text"/></svg> @binary.Id.GetPathUnderRoot(true)
+                    @if (binary.DigestSources.HasText())
+                    {
+                        <small class="text-secondary" aria-label="digest sources">(digest @binary.DigestSources)</small>
+                    }
                 </li>
             }
         </ul>

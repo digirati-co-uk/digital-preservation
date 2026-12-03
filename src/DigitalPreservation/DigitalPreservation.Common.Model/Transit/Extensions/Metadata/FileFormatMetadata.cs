@@ -34,6 +34,15 @@ public class FileFormatMetadata : Metadata, IDigestMetadata, IStorageMetadata
     [JsonPropertyName("contentType")]
     [JsonPropertyOrder(150)]
     public string? ContentType { get; set; }
+
+    /// <summary>
+    /// Which digests the file had, written to and read from the PREMIS fixity's
+    /// <c>messageDigestOriginator</c>, such as "declared: BagIt; observed: S3, Brunnhilde" (#492).
+    /// </summary>
+    [JsonPropertyName("digestOriginator")]
+    [JsonPropertyOrder(155)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DigestOriginator { get; set; }
     
     public string GetDisplay()
     {
