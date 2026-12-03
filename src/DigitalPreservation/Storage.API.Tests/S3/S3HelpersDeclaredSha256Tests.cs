@@ -48,4 +48,25 @@ public class S3HelpersDeclaredSha256Tests
         metadata["x-amz-meta-sha256"].Should().Be(Hex);
         metadata.GetDeclaredSha256().Should().Be(Hex);
     }
+
+    [Fact]
+    public void A_Platform_Verified_Copy_Is_Labelled_As_The_Platforms_Own()
+    {
+        var metadata = new MetadataCollection();
+
+        metadata.SetPlatformVerifiedSha256(Hex.ToUpperInvariant());
+
+        metadata.GetDeclaredSha256().Should().Be(Hex);
+        metadata["x-amz-meta-sha256-source"].Should().Be("platform-verified-copy");
+        metadata.IsPlatformVerifiedCopy().Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Depositors_Declaration_Is_Not_A_Platform_Copy()
+    {
+        var metadata = new MetadataCollection();
+        metadata.Add("x-amz-meta-sha256", Hex);
+
+        metadata.IsPlatformVerifiedCopy().Should().BeFalse();
+    }
 }
