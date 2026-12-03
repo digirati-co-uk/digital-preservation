@@ -15,10 +15,10 @@ namespace Storage.API.Tests.Features.Import;
 
 /// <summary>
 /// Issue #350: FedoraClient.CommitTransaction stores the commit PUT's status but never throws for
-/// a non-2xx response, and the monitor cancelling that PUT (because it found the transaction gone
-/// on a post-commit poll) used to be treated as a plain success. These pin ExecuteImportJobHandler's
-/// fix: only a 2xx commit is a plain success; a monitor-cancelled commit's outcome must be
-/// confirmed against the Archival Group's own version before it can be reported as Completed; and
+/// a non-2xx response, and a cancelled PUT used to be treated as a plain success. These pin
+/// ExecuteImportJobHandler's fix: only a 2xx commit is a plain success; a commit whose PUT failed
+/// or timed out must be confirmed against the Archival Group's own version before it can be
+/// reported as Completed; and
 /// a transaction the pre-commit keep-alive has already found lost must stop the import loop before
 /// it reaches a commit at all.
 /// </summary>
@@ -90,6 +90,18 @@ public class ExecuteImportJobCommitVerificationTests
                 ArchivalGroupPath, A<string?>._, A<string>.Ignored, transaction, A<CancellationToken>._))
             .Returns(Result.Ok());
         return transaction;
+    }
+
+    /// <summary>
+    /// The Fedora client's own timeout ends the commit PUT (HttpClient throws TaskCanceledException).
+    /// Since #451 nothing else cancels it. Fedora then reports the transaction gone, so the
+    /// handler goes on to verify the commit.
+    /// </summary>
+    private void CommitTimesOutAndTheTransactionFinishes(Transaction transaction)
+    {
+        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
+            .Throws(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"));
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(transaction, A<CancellationToken>._)).Returns(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -310,7 +322,7 @@ public class ExecuteImportJobCommitVerificationTests
     /// Issue #383's second review, second nit: for a create - never an update, whose Archival
     /// Group already existed before the job started - a missing group after the transaction has
     /// already finished is genuine evidence the create never committed, not just an unconfirmed
-    /// read. Distinct from <see cref="A_MonitorCancelled_Commit_Whose_Group_Is_Missing_Gives_CompletedWithErrors"/>,
+    /// read. Distinct from <see cref="A_TimedOut_Commit_Whose_Group_Is_Missing_Gives_CompletedWithErrors"/>,
     /// which simulates the general "read failed" case (a Result.Fail) rather than this specific,
     /// real-world one (GetCacheableStorageMap's uncaught S3 GetObject 404).
     /// </summary>
@@ -334,8 +346,7 @@ public class ExecuteImportJobCommitVerificationTests
             .Returns(Result.OkNotNull<ArchivalGroup?>(new ArchivalGroup { Id = ArchivalGroupUri }));
         A.CallTo(() => importJobResultStore.SaveRunningImportJobResult(JobId, A<ImportJobResult>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(true));
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Throws(new AmazonS3Exception("Not found") { ErrorCode = "NoSuchKey", StatusCode = HttpStatusCode.NotFound });
 
@@ -353,17 +364,14 @@ public class ExecuteImportJobCommitVerificationTests
     }
 
     /// <summary>
-    /// The monitor cancelled the commit PUT (simulated here the same way FedoraTransactionMonitor
-    /// itself does: CommitTransaction throwing OperationCanceledException, which it catches and
-    /// turns into tx.Cancelled), but the group's version has genuinely moved past SourceVersion -
-    /// the commit did happen, just invisibly to the cancelled PUT.
+    /// The commit PUT timed out, but the group's version has genuinely moved past SourceVersion -
+    /// the commit did happen, just invisibly to the PUT.
     /// </summary>
     [Fact]
-    public async Task A_MonitorCancelled_Commit_Confirmed_By_A_Later_Version_Gives_Completed()
+    public async Task A_TimedOut_Commit_Confirmed_By_A_Later_Version_Gives_Completed()
     {
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -376,11 +384,10 @@ public class ExecuteImportJobCommitVerificationTests
     }
 
     [Fact]
-    public async Task A_MonitorCancelled_Commit_With_An_Unchanged_Version_Gives_CompletedWithErrors()
+    public async Task A_TimedOut_Commit_With_An_Unchanged_Version_Gives_CompletedWithErrors()
     {
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
 
@@ -402,17 +409,16 @@ public class ExecuteImportJobCommitVerificationTests
     }
 
     /// <summary>
-    /// Issue #383 review point 1: a commit still running when the monitor polls it is cancelled and
-    /// then immediately reported failed, even though Fedora goes on to commit a few minutes later.
+    /// Issue #383 review point 1: a commit whose outcome is checked once and reported failed, even
+    /// though Fedora's version only shows it a little later.
     /// The fix polls with backoff rather than deciding on one read, so a version that only shows up
     /// confirmed on a later attempt must still be reported Completed.
     /// </summary>
     [Fact]
-    public async Task A_MonitorCancelled_Commit_Confirmed_Only_On_A_Later_Poll_Attempt_Gives_Completed()
+    public async Task A_TimedOut_Commit_Confirmed_Only_On_A_Later_Poll_Attempt_Gives_Completed()
     {
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         // First two reads see the pre-commit version (Fedora is still finishing); the third shows
         // the commit has landed.
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
@@ -438,11 +444,10 @@ public class ExecuteImportJobCommitVerificationTests
     /// polling instead.
     /// </summary>
     [Fact]
-    public async Task A_MonitorCancelled_Commit_Whose_Version_Check_Throws_Gives_CompletedWithErrors_Without_Rollback()
+    public async Task A_TimedOut_Commit_Whose_Version_Check_Throws_Gives_CompletedWithErrors_Without_Rollback()
     {
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         // Stands in for the real failure (GetCacheableStorageMap's uncatchable S3 GetObject for a
         // group whose inventory.json doesn't exist yet): any exception, not a Result.Fail.
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
@@ -460,8 +465,7 @@ public class ExecuteImportJobCommitVerificationTests
 
     /// <summary>
     /// Issue #383 review point 2: a connection error during the commit PUT itself (an
-    /// HttpRequestException/IOException from the ALB's idle timeout or a dropped NAT mapping, not
-    /// the monitor's own deliberate OperationCanceledException) used to fail the job with no
+    /// HttpRequestException/IOException from a dropped connection) used to fail the job with no
     /// verification at all - exactly the failure the safety net exists for.
     /// </summary>
     [Fact]
@@ -505,11 +509,10 @@ public class ExecuteImportJobCommitVerificationTests
     }
 
     [Fact]
-    public async Task A_MonitorCancelled_Commit_Whose_Group_Is_Missing_Gives_CompletedWithErrors()
+    public async Task A_TimedOut_Commit_Whose_Group_Is_Missing_Gives_CompletedWithErrors()
     {
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.FailNotNull<ObjectVersion>(ErrorCodes.NotFound, "not found"));
 
@@ -559,8 +562,7 @@ public class ExecuteImportJobCommitVerificationTests
         // Issue #459: Fedora died after OCFL wrote the root inventory and before its own database
         // committed, so S3 has v2 while Fedora still lists one version.
         var transaction = GivenTheHappyPathToCommit(sourceVersion: "v1");
-        A.CallTo(() => fedoraClient.CommitTransaction(transaction, A<CancellationToken>._))
-            .Throws(new OperationCanceledException());
+        CommitTimesOutAndTheTransactionFinishes(transaction);
         A.CallTo(() => fedoraClient.GetArchivalGroupVersion(ArchivalGroupPath, null))
             .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = "v2", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
         A.CallTo(() => fedoraClient.GetFedoraVersionCount(ArchivalGroupPath)).Returns(Result.OkNotNull(1));

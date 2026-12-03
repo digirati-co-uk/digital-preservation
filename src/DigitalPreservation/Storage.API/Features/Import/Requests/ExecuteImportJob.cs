@@ -70,10 +70,8 @@ public class ExecuteImportJobHandler(
         stopwatch.Start();
         
         var transaction = await fedoraClient.BeginTransaction();
-        // Disposed on every path out of this method, including every FailEarly return - and always
-        // after the explicit timer.DisposeAsync() calls below, since a callback parked at one of its
-        // awaits keeps running after the timer is disposed and would otherwise race Dispose() here.
-        using var transactionMonitor = new FedoraTransactionMonitor(logger, fedoraClient, transaction, stopwatch);
+        // Keeps the transaction alive until the commit starts; nothing after that (#451).
+        var transactionMonitor = new FedoraTransactionMonitor(logger, fedoraClient, transaction, stopwatch);
         var timer = new Timer(transactionMonitor.MaintainTransactionState, transaction, 60 * 1000, 60 * 1000);
 
         // From here to the commit, nothing may let an exception escape: the keep-alive timer would go
@@ -390,36 +388,28 @@ public class ExecuteImportJobHandler(
 
             logger.LogInformation("(TX) Committing Fedora transaction {TransactionLocation}", transaction.Location);
             var startCommitTime = DateTime.UtcNow;
+            // No keep-alive or poll during the commit (#451, RFC 010 T13). The commit PUT can run
+            // long - a large commit's connection can stay silent for many minutes (22, in a
+            // 2,797-binary/38.7 GB test), because Fedora is still writing OCFL (#350). It ends with
+            // Fedora's answer, the load balancer's 504 at its idle cap, or a connection error that
+            // TCP keepalive finds; the checks below handle each. A tick already under way when the
+            // timer stops sees CommitStarted and does nothing.
+            await timer.DisposeAsync();
             try
             {
-                // The commit PUT can run long - a large commit's connection can stay silent for
-                // many minutes (22, in a 2,797-binary/38.7 GB test). The response is an empty 204;
-                // Fedora is silent because it's still writing OCFL, not because it's streaming a
-                // response slowly (issue #350). The timer is stretched to 30 minutes here so the
-                // monitor's post-commit poll - a safety net for the rare case TCP keepalive doesn't
-                // cover, not the normal path - stays rare rather than piling up every minute against
-                // a commit that is simply still running.
-                const int halfAnHour = 30 * 60 * 1000;
-                timer.Change(halfAnHour, halfAnHour);
                 await transactionMonitor.CommitTransaction();
-                // Stops future ticks. A callback already parked at one of its awaits keeps running
-                // and can resume after this - the transaction monitor's own disposed-guard is what
-                // stops that from crashing the process (see FedoraTransactionMonitor).
-                await timer.DisposeAsync();
             }
             catch (Exception e)
             {
-                await timer.DisposeAsync(); // stops future ticks; see the comment on the success path above.
-                // A connection error during the commit PUT itself - the ALB's ~4,000s idle timeout
-                // or a dropped NAT mapping - looks identical to a hang from here, but Fedora may
-                // already have committed: the client gets an HttpRequestException or IOException,
-                // not confirmation either way (issue #383 review point 2 - this is exactly the
-                // failure the safety net exists for). Verify before concluding failure, the same as
-                // the monitor-cancelled path below - but only once the transaction itself has
-                // actually finished (issue #383's second review, point 2): unlike the
-                // monitor-cancelled path, a connection error gives no guarantee Fedora has stopped
-                // writing OCFL, and checking the Archival Group's version too early can read it
-                // before the commit lands and wrongly call it "confirmed not committed".
+                // A connection error during the commit PUT itself - a dropped connection found by
+                // TCP keepalive, or the Fedora client's own timeout - but Fedora may already have
+                // committed: the client gets an HttpRequestException, IOException or
+                // TaskCanceledException, not confirmation either way (issue #383 review point 2).
+                // Verify before concluding failure, but only once the transaction itself has
+                // actually finished (issue #383's second review, point 2): a connection error gives
+                // no guarantee Fedora has stopped writing OCFL, and checking the Archival Group's
+                // version too early can read it before the commit lands and wrongly call it
+                // "confirmed not committed".
                 var errorTime = DateTime.UtcNow - startCommitTime;
                 var finishedBeforeVerifying = await WaitForTransactionToFinish();
                 var outcome = finishedBeforeVerifying
@@ -453,37 +443,7 @@ public class ExecuteImportJobHandler(
             var commitDuration = importJobResult.DateFinished - startCommitTime;
             logger.LogInformation("(TX) Fedora commit transaction took {Duration} seconds", commitDuration.Value.TotalSeconds);
 
-            if (transaction.Cancelled)
-            {
-                // The monitor's post-commit poll found the transaction gone and cancelled the PUT -
-                // previously treated as if the commit had succeeded (issue #350). The PUT's actual
-                // outcome is genuinely unknown from here: Fedora may have committed successfully
-                // before the connection's NAT mapping expired (the ALB still delivers the response
-                // in that case - see the issue's evidence), or the transaction may really have been
-                // rolled back, by Fedora's own session expiry during a stall. Confirm which with a
-                // cheap version check rather than a full read of the group (issue #244).
-                var outcome = await VerifyCommitOutcome(sourceVersion);
-                if (outcome.Outcome == CommitVerification.FedoraDisagrees)
-                {
-                    return await FailEarly(outcome.Message, rollback: false);
-                }
-                if (outcome.Outcome != CommitVerification.Confirmed)
-                {
-                    var confirmation = outcome.Outcome == CommitVerification.ConfirmedNotCommitted
-                        ? "confirmed not committed"
-                        : "could not be confirmed";
-                    return await FailEarly(
-                        $"(TX) Fedora transaction commit outcome {confirmation} after the monitor cancelled the commit PUT" +
-                        NotCommittedPointer(outcome),
-                        rollback: false);
-                }
-                if (logger.IsEnabled(LogLevel.Information))
-                {
-                    logger.LogInformation(
-                        "(TX) Commit outcome confirmed despite the cancelled PUT for transaction {TransactionLocation}", transaction.Location);
-                }
-            }
-            else if ((int)transaction.CommitStatusCode is < 200 or >= 300)
+            if ((int)transaction.CommitStatusCode is < 200 or >= 300)
             {
                 if (IsTransientGatewayStatus(transaction.CommitStatusCode))
                 {
@@ -606,9 +566,7 @@ public class ExecuteImportJobHandler(
         /// ALB-gateway paths, where the commit PUT's own response can't be trusted and Fedora may
         /// still be writing OCFL: checking the Archival Group's version too early can read it before
         /// the commit lands and wrongly report "confirmed not committed" (issue #383's second
-        /// review, point 2). Not needed on the monitor-cancelled path below, which only cancels once
-        /// its own GET has already answered 404/410 via <see cref="FedoraTransactionMonitor.IsTransactionFinished"/>
-        /// - the transaction has already finished by the time that happens.
+        /// review, point 2).
         ///
         /// Neither an exception from this GET nor a non-404/410 status (204 before expiry, or a
         /// transient 502/503/504 from the same ALB/NAT path the commit PUT itself uses) is treated
