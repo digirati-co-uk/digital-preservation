@@ -27,6 +27,7 @@ public class PremisManager
         if (fixity != null)
         {
             premisFile.Digest = fixity.MessageDigest;
+            premisFile.DigestOriginator = fixity.MessageDigestOriginator?.Value;
         }
 
         if (objectCharacteristics?.Size is > 0)
@@ -76,7 +77,8 @@ public class PremisManager
             var fixity = new FixityComplexType
             {
                 MessageDigestAlgorithm = new MessageDigestAlgorithm { Value = Sha256 },
-                MessageDigest = premisFile.Digest
+                MessageDigest = premisFile.Digest,
+                MessageDigestOriginator = Originator(premisFile.DigestOriginator)
             };
             objectCharacteristics.Fixity.Add(fixity);
         }
@@ -158,7 +160,18 @@ public class PremisManager
                 objectCharacteristics.Fixity.Add(fixity);
             }
 
+            // Which digests the file had (#492). A new digest drops an originator recorded for the
+            // old one; an unchanged digest keeps it unless the sources are known afresh.
+            var digestChanged = fixity.MessageDigest != premisFile.Digest;
             fixity.MessageDigest = premisFile.Digest;
+            if (premisFile.DigestOriginator.HasText())
+            {
+                fixity.MessageDigestOriginator = Originator(premisFile.DigestOriginator);
+            }
+            else if (digestChanged)
+            {
+                fixity.MessageDigestOriginator = null;
+            }
         }
 
         if (premisFile.Size is > 0)
@@ -271,5 +284,7 @@ public class PremisManager
 
         return namespaces;
     }
-}
 
+    private static MessageDigestOriginator? Originator(string? description) =>
+        description.HasText() ? new MessageDigestOriginator { Value = description } : null;
+}

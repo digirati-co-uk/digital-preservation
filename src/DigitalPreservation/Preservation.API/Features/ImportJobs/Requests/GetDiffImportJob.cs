@@ -146,6 +146,7 @@ public class GetDiffImportJobHandler(
             }
 
             binary.Digest = combinedFile.FileInMets.Digest;
+            binary.DigestSources = combinedFile.GetDigestSourcesDescription(); // decision B, #492
             binary.Name = combinedFile.FileInMets.Name;
             if (binary.ContentType.IsNullOrWhiteSpace())
             {

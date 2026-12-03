@@ -385,9 +385,14 @@ public class Storage(
                     // Only a SHA-256 of the whole file: a multipart upload's COMPOSITE checksum is not
                     // the file's digest. Without one, a SHA-256 declared in the object's metadata
                     // (RFC 009, decision A; #492).
-                    wf.Digest = AwsChecksum.WholeFileSha256ToHex(
-                                    metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType)
-                                ?? metadata?.GetDeclaredSha256();
+                    var observed = AwsChecksum.WholeFileSha256ToHex(
+                        metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType);
+                    var declared = observed is null ? metadata?.GetDeclaredSha256() : null;
+                    wf.Digest = observed ?? declared;
+                    // Recorded, and written to the METS, as the digest's source (decision B, #492).
+                    wf.DigestSource = observed is not null ? DigestSources.S3
+                        : declared is not null ? DigestSources.Declared
+                        : null;
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {

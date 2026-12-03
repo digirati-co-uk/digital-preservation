@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Mets;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -785,5 +786,60 @@ public class MetsManagerTests
         doc.Descendants(XNames.MetsAmdSec)
             .Should().Contain(a => (string?)a.Attribute("ID") == admId,
                 $"expected amdSec with ID='{admId}'");
+    }
+
+    /// <summary>
+    /// RFC 009 decision B (#492): adding a file records which digests it had in the PREMIS fixity's
+    /// messageDigestOriginator, and reading the METS back gives them again.
+    /// </summary>
+    [Fact]
+    public async Task Adding_A_File_Records_Which_Digests_It_Had_And_They_Read_Back()
+    {
+        const string sha = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105";
+        var metsUri = new Uri(new FileInfo("Outputs/mets-digest-sources.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "Digest sources");
+        created.Success.Should().BeTrue();
+
+        var file = new WorkingFile
+        {
+            ContentType = "application/octet-stream",
+            Digest = sha,
+            DigestSource = DigestSources.Declared,
+            LocalPath = "objects/big.bin",
+            Size = 9999,
+            Name = "big.bin",
+            Modified = DateTime.UtcNow,
+            Metadata = [new DigestMetadata { Source = "BagIt", Digest = sha }]
+        };
+        var added = await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!);
+        added.Success.Should().BeTrue(added.ErrorMessage);
+
+        var xml = await System.IO.File.ReadAllTextAsync(metsUri.LocalPath);
+        xml.Should().Contain(">declared: Declared, BagIt</premis:messageDigestOriginator>");
+
+        var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
+        var objectsDir = parsed.PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects);
+        var readBack = objectsDir.Files.Single();
+        readBack.Digest.Should().Be(sha);
+        readBack.DigestOriginator.Should().Be("declared: Declared, BagIt");
+    }
+
+    [Fact]
+    public async Task A_File_Whose_Digest_Sources_Arent_Known_Gets_No_Originator()
+    {
+        var metsUri = new Uri(new FileInfo("Outputs/mets-no-digest-sources.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "No digest sources");
+        var file = new WorkingFile
+        {
+            ContentType = "text/plain",
+            Digest = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105",
+            LocalPath = "objects/readme.txt", Size = 9, Name = "readme.txt", Modified = DateTime.UtcNow
+        };
+        (await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!)).Success.Should().BeTrue();
+
+        (await System.IO.File.ReadAllTextAsync(metsUri.LocalPath)).Should().NotContain("messageDigestOriginator");
+        var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
+        parsed.PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single()
+            .DigestOriginator.Should().BeNull();
     }
 }

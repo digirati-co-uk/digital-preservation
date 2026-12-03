@@ -25,6 +25,24 @@ public class WorkingFile : WorkingBase
     [JsonPropertyName("digest")]
     [JsonPropertyOrder(15)]
     public string? Digest { get; set; }
+
+    /// <summary>
+    /// For files in deposits: where <see cref="Digest"/> came from, <see cref="DigestSources.S3"/> or
+    /// <see cref="DigestSources.Declared"/> (#492).
+    /// </summary>
+    [JsonPropertyName("digestSource")]
+    [JsonPropertyOrder(15)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DigestSource { get; set; }
+
+    /// <summary>
+    /// For files in METS: which digests the file had, as the METS recorded them in the fixity's
+    /// <c>messageDigestOriginator</c>, such as "declared: BagIt; observed: S3, Brunnhilde" (#492).
+    /// </summary>
+    [JsonPropertyName("digestOriginator")]
+    [JsonPropertyOrder(15)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DigestOriginator { get; set; }
     
     [JsonPropertyName("size")]
     [JsonPropertyOrder(16)]
@@ -158,6 +176,25 @@ public class WorkingFile : WorkingBase
 
         // There is only one, or none
         return fileFormatMetadata.SingleOrDefault();
+    }
+
+    /// <summary>
+    /// Every source that gave this deposit file a digest: S3 or a declaration, for
+    /// <see cref="Digest"/>, then each tool or manifest in its metadata (#492). It doesn't check
+    /// they agree; <see cref="GetDigestMetadata"/> does.
+    /// </summary>
+    public List<string> GetDigestSources()
+    {
+        var sources = new List<string>();
+        if (Digest.HasText() && DigestSource.HasText())
+        {
+            sources.Add(DigestSource);
+        }
+        sources.AddRange(Metadata
+            .OfType<IDigestMetadata>()
+            .Where(m => m.Digest.HasText())
+            .Select(m => m.Source));
+        return sources;
     }
 
     public DigestMetadata? GetDigestMetadata()

@@ -649,6 +649,7 @@ public class StorageTests
         var digest = await DigestOfOneFile(response);
 
         digest.Should().Be(declaredWins ? Declared : HelloWorldHex);
+        lastFile!.DigestSource.Should().Be(declaredWins ? "Declared" : "S3", "decision B records where the digest came from");
     }
 
     [Theory]
@@ -660,6 +661,7 @@ public class StorageTests
         response.Metadata.Add("x-amz-meta-sha256", declared);
 
         (await DigestOfOneFile(response)).Should().BeNull();
+        lastFile!.DigestSource.Should().BeNull();
     }
 
     private async Task<string?> DigestOfOneFile(GetObjectMetadataResponse response)
@@ -674,6 +676,9 @@ public class StorageTests
         var result = await storage.GenerateDepositFileSystem(new Uri("s3://deposits-bucket/deposits/abc123/"), false, null, CancellationToken.None);
 
         result.Success.Should().BeTrue(result.ErrorMessage);
-        return result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single().Digest;
+        lastFile = result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single();
+        return lastFile.Digest;
     }
+
+    private DigitalPreservation.Common.Model.Transit.WorkingFile? lastFile;
 }

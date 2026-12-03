@@ -16,6 +16,14 @@ public class Binary : PreservedResource
     [JsonPropertyOrder(310)]
     public long Size { get; set; }
 
+    /// <summary>
+    /// In an import job: which digests the file had, such as "declared: BagIt; observed: S3,
+    /// Brunnhilde" (RFC 009 decision B, #492). Not sent to Fedora.
+    /// </summary>
+    [JsonPropertyName("digestSources")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DigestSources { get; set; }
+
     [JsonPropertyName("digest")]
     [JsonPropertyOrder(320)]
     public string? Digest { get; set; }
