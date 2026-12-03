@@ -135,7 +135,8 @@ public class ModsMetadataDisplayBuilderStatementTests
           "statements": {
             "label": "Copyright Statement",
             "type": "copyright statement",
-            "values": [ { "value": "inc", "label": "In Copyright: Assessed - LOW RISK", "shortLabel": "InC low risk", "category": "c", "iiif": "e" } ],
+            "values": [ { "value": "inc", "label": "In Copyright: Assessed - LOW RISK", "shortLabel": "InC low risk", "category": "c", "iiif": "e",
+                          "externalIds": { "emu-sprig": [ "SPRIG-4020" ], "emu-irn": [ "5837" ] } } ],
             "categories": [ { "value": "c", "label": "C" } ],
             "iiif": { "entries": [ { "id": "e", "rights": "http://rightsstatements.org/vocab/InC/1.0/" } ] },
             "derived": [ {
@@ -165,7 +166,8 @@ public class ModsMetadataDisplayBuilderStatementTests
 
         items.Select(i => i.Text).Should().Equal("PA1", "InC low risk", "Tier 1");
         items[0].Detail.Should().Be("Level 1");
-        items[1].Detail.Should().StartWith("In Copyright: Assessed - LOW RISK\nIIIF rights: " + InC);
+        items[1].Detail.Should().StartWith(
+            "In Copyright: Assessed - LOW RISK\nKey: inc · emu-sprig: SPRIG-4020 · emu-irn: 5837\nIIIF rights: " + InC);
         items[2].Detail.Should().Be("Tier 1 - Open");
     }
 

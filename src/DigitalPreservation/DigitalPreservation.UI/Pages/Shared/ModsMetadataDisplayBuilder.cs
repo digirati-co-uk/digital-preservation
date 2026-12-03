@@ -124,8 +124,20 @@ public static class ModsMetadataDisplayBuilder
         if (value == null) return;
         var statement = statements.Find(value);
         var text = statement?.ShortLabel ?? statement?.Label ?? value;
-        var detail = $"{statement?.Label ?? value}\n{IiifDetail(statements, value)}";
+        var detail = $"{statement?.Label ?? value}\n{Identifiers(statement, value)}\n{IiifDetail(statements, value)}";
         items.Add(new ModsDisplayItem(statements.Label, text, inherited, detail));
+    }
+
+    /// <summary>
+    /// The statement's key (what METS holds) and its identifiers in other systems, by scheme - for
+    /// Leeds, the EMu Rights SPRIG and IRN. access-statements.js shows the same line under the dropdown.
+    /// </summary>
+    public static string Identifiers(AccessStatement? statement, string value)
+    {
+        var parts = new List<string> { $"Key: {value}" };
+        foreach (var (scheme, ids) in statement?.ExternalIds ?? [])
+            parts.Add($"{scheme}: {string.Join(", ", ids)}");
+        return string.Join(" · ", parts);
     }
 
     /// <summary>What a node with this statement publishes in IIIF, as text.</summary>
