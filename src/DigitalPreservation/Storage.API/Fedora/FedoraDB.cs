@@ -220,7 +220,9 @@ class SearchRowWithType
     public required string FedoraId { get; set; }
     public DateTime Created { get; set; }
     public DateTime Modified { get; set; }
-    public int ContentSize { get; set; }
+    // Fedora's content_size is a bigint. As an int, any row for a file over 2 GB failed to map, and
+    // took the whole search page or container listing down with it (#492).
+    public long ContentSize { get; set; }
     public string? MimeType { get; set; }
     public int RdfTypeId { get; set; }
     public List<int> RdfTypeIds { get; set; } = [];
