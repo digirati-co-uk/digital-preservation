@@ -8,6 +8,7 @@ using DigitalPreservation.Utils;
 using MediatR;
 using Storage.API.Fedora;
 using Storage.Repository.Common;
+using Storage.Repository.Common.S3;
 using DigitalPreservation.Mets;
 using ExportResource = DigitalPreservation.Common.Model.Export.Export;
 
@@ -93,8 +94,9 @@ public class ExecuteExportHandler(
     }
     
     /// <summary>
-    /// Copies one file of the OCFL object to the export destination, asking S3 for the copy's
-    /// SHA-256, and checks it against the digest the storage map records. A mismatch (or no checksum
+    /// Copies one file of the OCFL object to the export destination and checks the copy's SHA-256
+    /// against the digest the storage map records: the one S3 computes for a single copy, or, above
+    /// 5 GB, one from reading the multipart copy back (RFC 009, #456). A mismatch (or no checksum
     /// back from S3) is reported as an Error rather than thrown, so one bad file doesn't stop the rest.
     /// </summary>
     private async Task<(Uri Destination, Error? Error)> CopyAndVerify(StorageMap storageMap, string logicalPath,
@@ -105,12 +107,11 @@ public class ExecuteExportHandler(
             SourceBucket = storageMap.Root,
             SourceKey = SafeJoin(storageMap.ObjectPath, originFile.FullPath),
             DestinationBucket = destinationBucket,
-            DestinationKey = SafeJoin(destinationKey, logicalPath.UnEscapePathElementsNoHashes()),
-            ChecksumAlgorithm = ChecksumAlgorithm.SHA256
+            DestinationKey = SafeJoin(destinationKey, logicalPath.UnEscapePathElementsNoHashes())
         };
-        var resp = await s3Client.CopyObjectAsync(req, cancellationToken);
-        var hexChecksum = AwsChecksum.FromBase64ToHex(resp.ChecksumSHA256);
-        if (resp is { ChecksumSHA256: not null } && hexChecksum == originFile.Hash)
+        var copied = await s3Client.CopyVerified(req, originFile.Hash, cancellationToken);
+        var hexChecksum = copied.CopiedDigest;
+        if (copied.Matches)
         {
             return (req.GetDestinationS3Uri(), null);
         }

@@ -169,7 +169,7 @@ public class Downloads(
         {
             request.Status = DownloadStatus.Ready;
         }
-        else if (request.Created.AddMinutes(options.Value.CopyTimeoutMinutes) <= now)
+        else if (request.Created.Add(options.Value.CopyTimeoutFor(request.Size)) <= now)
         {
             request.Status = DownloadStatus.Failed;
             request.Error = "The copy was not made. The Storage API's log says why. Request the file again.";
