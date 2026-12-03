@@ -149,33 +149,7 @@ public class PremisManager
 
         if (premisFile.Digest.HasText())
         {
-            var fixity =
-                objectCharacteristics.Fixity.FirstOrDefault(f =>
-                    f.MessageDigestAlgorithm.Value?.ToUpperInvariant() == Sha256);
-            if (fixity == null)
-            {
-                fixity = new FixityComplexType
-                {
-                    MessageDigestAlgorithm = new MessageDigestAlgorithm { Value = Sha256 }
-                };
-                objectCharacteristics.Fixity.Add(fixity);
-            }
-
-            // Which digests the file had (#492). A new digest drops an originator recorded for the
-            // old one. An unchanged digest keeps the sources recorded before and adds any new ones
-            // (#528 review): a file re-added from an export must not lose its BagIt declaration.
-            var digestChanged = fixity.MessageDigest != premisFile.Digest;
-            fixity.MessageDigest = premisFile.Digest;
-            if (premisFile.DigestOriginator.HasText())
-            {
-                fixity.MessageDigestOriginator = Originator(digestChanged
-                    ? premisFile.DigestOriginator
-                    : DigestSources.Merge(fixity.MessageDigestOriginator?.Value, premisFile.DigestOriginator));
-            }
-            else if (digestChanged)
-            {
-                fixity.MessageDigestOriginator = null;
-            }
+            PatchFixity(objectCharacteristics, premisFile);
         }
 
         if (premisFile.Size is > 0)
@@ -287,6 +261,38 @@ public class PremisManager
         namespaces.Add("xsi", "http://www.w3.org/2001/XMLSchema-instance");
 
         return namespaces;
+    }
+
+    /// <summary>The SHA-256 fixity, created if there is none, set to <paramref name="premisFile"/>'s digest.</summary>
+    private static void PatchFixity(ObjectCharacteristicsComplexType objectCharacteristics, FileFormatMetadata premisFile)
+    {
+        var fixity = objectCharacteristics.Fixity.FirstOrDefault(f =>
+            f.MessageDigestAlgorithm.Value?.ToUpperInvariant() == Sha256);
+        if (fixity == null)
+        {
+            fixity = new FixityComplexType
+            {
+                MessageDigestAlgorithm = new MessageDigestAlgorithm { Value = Sha256 }
+            };
+            objectCharacteristics.Fixity.Add(fixity);
+        }
+
+        // Which digests the file had (#492). A new digest drops an originator recorded for the old
+        // one. An unchanged digest keeps the sources recorded before and adds any new ones (#528
+        // review): a file re-added from an export must not lose its BagIt declaration.
+        var digestChanged = fixity.MessageDigest != premisFile.Digest;
+        fixity.MessageDigest = premisFile.Digest;
+        if (premisFile.DigestOriginator.HasText())
+        {
+            var originator = digestChanged
+                ? premisFile.DigestOriginator
+                : DigestSources.Merge(fixity.MessageDigestOriginator?.Value, premisFile.DigestOriginator);
+            fixity.MessageDigestOriginator = Originator(originator);
+        }
+        else if (digestChanged)
+        {
+            fixity.MessageDigestOriginator = null;
+        }
     }
 
     private static MessageDigestOriginator? Originator(string? description) =>

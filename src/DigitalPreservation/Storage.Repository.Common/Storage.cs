@@ -319,6 +319,24 @@ public class Storage(
         }
     }
 
+    /// <summary>
+    /// Where a deposit file's digest came from (decision B, #492): S3's own whole-file SHA-256, else a
+    /// declaration in its metadata. The platform's own label on a verified copy is not a depositor's
+    /// declaration (#528 review).
+    /// </summary>
+    private static string? DigestSourceFor(string? observed, string? declared, MetadataCollection? metadata)
+    {
+        if (observed is not null)
+        {
+            return DigestSources.S3;
+        }
+        if (declared is null)
+        {
+            return null;
+        }
+        return metadata!.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy : DigestSources.S3Metadata;
+    }
+
     public async Task<Result<WorkingDirectory?>> GenerateDepositFileSystem(
         Uri location, 
         bool writeToStorage, 
@@ -390,11 +408,7 @@ public class Storage(
                     var declared = observed is null ? metadata?.GetDeclaredSha256() : null;
                     wf.Digest = observed ?? declared;
                     // Recorded, and written to the METS, as the digest's source (decision B, #492).
-                    // The platform's own label on a verified copy is not a depositor's declaration (#528 review).
-                    wf.DigestSource = observed is not null ? DigestSources.S3
-                        : declared is null ? null
-                        : metadata!.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy
-                        : DigestSources.S3Metadata;
+                    wf.DigestSource = DigestSourceFor(observed, declared, metadata);
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {

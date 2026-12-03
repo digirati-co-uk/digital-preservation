@@ -48,11 +48,21 @@ public static class DigestSources
     public static List<string> Parse(string? description) =>
         (description ?? string.Empty)
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(part => part.StartsWith("declared:", StringComparison.OrdinalIgnoreCase) ? part["declared:".Length..]
-                : part.StartsWith("observed:", StringComparison.OrdinalIgnoreCase) ? part["observed:".Length..]
-                : part)
+            .Select(WithoutKind)
             .SelectMany(part => part.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToList();
+
+    private static string WithoutKind(string part)
+    {
+        foreach (var kind in (string[])["declared:", "observed:"])
+        {
+            if (part.StartsWith(kind, StringComparison.OrdinalIgnoreCase))
+            {
+                return part[kind.Length..];
+            }
+        }
+        return part;
+    }
 
     /// <summary>
     /// Both descriptions' sources together, for a digest that hasn't changed (#528 review): a file
