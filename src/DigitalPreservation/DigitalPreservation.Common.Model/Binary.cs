@@ -21,6 +21,7 @@ public class Binary : PreservedResource
     /// Brunnhilde" (RFC 009 decision B, #492). Not sent to Fedora.
     /// </summary>
     [JsonPropertyName("digestSources")]
+    [JsonPropertyOrder(321)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DigestSources { get; set; }
 

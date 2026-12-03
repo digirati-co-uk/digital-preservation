@@ -1,4 +1,5 @@
 ﻿using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
+using DigitalPreservation.Common.Model.Transit;
 using DigitalPreservation.Utils;
 using DigitalPreservation.XmlGen.Premis.V3;
 using System.Xml;
@@ -161,12 +162,15 @@ public class PremisManager
             }
 
             // Which digests the file had (#492). A new digest drops an originator recorded for the
-            // old one; an unchanged digest keeps it unless the sources are known afresh.
+            // old one. An unchanged digest keeps the sources recorded before and adds any new ones
+            // (#528 review): a file re-added from an export must not lose its BagIt declaration.
             var digestChanged = fixity.MessageDigest != premisFile.Digest;
             fixity.MessageDigest = premisFile.Digest;
             if (premisFile.DigestOriginator.HasText())
             {
-                fixity.MessageDigestOriginator = Originator(premisFile.DigestOriginator);
+                fixity.MessageDigestOriginator = Originator(digestChanged
+                    ? premisFile.DigestOriginator
+                    : DigestSources.Merge(fixity.MessageDigestOriginator?.Value, premisFile.DigestOriginator));
             }
             else if (digestChanged)
             {

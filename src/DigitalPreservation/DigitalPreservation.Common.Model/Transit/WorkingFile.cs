@@ -27,8 +27,8 @@ public class WorkingFile : WorkingBase
     public string? Digest { get; set; }
 
     /// <summary>
-    /// For files in deposits: where <see cref="Digest"/> came from, <see cref="DigestSources.S3"/> or
-    /// <see cref="DigestSources.Declared"/> (#492).
+    /// For files in deposits: where <see cref="Digest"/> came from: <see cref="DigestSources.S3"/>,
+    /// <see cref="DigestSources.S3Metadata"/> or <see cref="DigestSources.PlatformVerifiedCopy"/> (#492).
     /// </summary>
     [JsonPropertyName("digestSource")]
     [JsonPropertyOrder(15)]

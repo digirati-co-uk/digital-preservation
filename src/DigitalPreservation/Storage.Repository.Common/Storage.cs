@@ -390,9 +390,11 @@ public class Storage(
                     var declared = observed is null ? metadata?.GetDeclaredSha256() : null;
                     wf.Digest = observed ?? declared;
                     // Recorded, and written to the METS, as the digest's source (decision B, #492).
+                    // The platform's own label on a verified copy is not a depositor's declaration (#528 review).
                     wf.DigestSource = observed is not null ? DigestSources.S3
-                        : declared is not null ? DigestSources.Declared
-                        : null;
+                        : declared is null ? null
+                        : metadata!.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy
+                        : DigestSources.S3Metadata;
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {

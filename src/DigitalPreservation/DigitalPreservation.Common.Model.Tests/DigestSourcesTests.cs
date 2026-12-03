@@ -13,8 +13,8 @@ public class DigestSourcesTests
     [Fact]
     public void Sources_Are_Described_As_Declared_Then_Observed()
     {
-        DigestSources.Describe(["S3", "BagIt", "Brunnhilde", "Declared"])
-            .Should().Be("declared: BagIt, Declared; observed: S3, Brunnhilde");
+        DigestSources.Describe(["S3", "BagIt", "Brunnhilde", "S3 metadata", "Platform verified copy"])
+            .Should().Be("declared: BagIt, S3 metadata; observed: S3, Brunnhilde, Platform verified copy");
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public class DigestSourcesTests
         var file = new WorkingFile
         {
             LocalPath = "objects/big.bin", Modified = DateTime.UtcNow,
-            Digest = Sha, DigestSource = DigestSources.Declared,
+            Digest = Sha, DigestSource = DigestSources.S3Metadata,
             Metadata =
             [
                 new DigestMetadata { Source = "BagIt", Digest = Sha },
@@ -53,7 +53,7 @@ public class DigestSourcesTests
             ]
         };
 
-        file.GetDigestSources().Should().Equal("Declared", "BagIt", "Brunnhilde");
+        file.GetDigestSources().Should().Equal("S3 metadata", "BagIt", "Brunnhilde");
     }
 
     [Fact]
@@ -93,5 +93,28 @@ public class DigestSourcesTests
             new WorkingFile { LocalPath = "objects/a.txt", Modified = DateTime.UtcNow, Digest = Sha });
 
         combined.GetDigestSourcesDescription().Should().Be("declared: METS");
+    }
+    [Fact]
+    public void A_Description_Parses_Back_Into_Its_Sources()
+    {
+        DigestSources.Parse("declared: BagIt, S3 metadata; observed: S3, Brunnhilde")
+            .Should().Equal("BagIt", "S3 metadata", "S3", "Brunnhilde");
+        DigestSources.Parse(null).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Merging_Keeps_What_Was_Recorded_And_Adds_What_Is_New()
+    {
+        // #528 review: a file re-added from an export keeps its BagIt declaration.
+        DigestSources.Merge("declared: BagIt; observed: S3, Brunnhilde", "observed: Platform verified copy, Brunnhilde")
+            .Should().Be("declared: BagIt; observed: S3, Brunnhilde, Platform verified copy");
+        DigestSources.Merge(null, "observed: S3").Should().Be("observed: S3");
+    }
+
+    [Fact]
+    public void The_Platforms_Own_Copy_Is_Observed_Not_Declared()
+    {
+        DigestSources.IsDeclared(DigestSources.PlatformVerifiedCopy).Should().BeFalse();
+        DigestSources.IsDeclared(DigestSources.S3Metadata).Should().BeTrue();
     }
 }

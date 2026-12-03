@@ -649,7 +649,7 @@ public class StorageTests
         var digest = await DigestOfOneFile(response);
 
         digest.Should().Be(declaredWins ? Declared : HelloWorldHex);
-        lastFile!.DigestSource.Should().Be(declaredWins ? "Declared" : "S3", "decision B records where the digest came from");
+        lastFile!.DigestSource.Should().Be(declaredWins ? "S3 metadata" : "S3", "decision B records where the digest came from");
     }
 
     [Theory]
@@ -681,4 +681,15 @@ public class StorageTests
     }
 
     private DigitalPreservation.Common.Model.Transit.WorkingFile? lastFile;
+    [Fact]
+    public async Task GenerateDepositFileSystem_Records_The_Platforms_Own_Label_As_A_Verified_Copy_Not_A_Declaration()
+    {
+        // #528 review: an exported large file carries the platform's label, marked as its own (#527).
+        var response = new GetObjectMetadataResponse();
+        response.Metadata.Add("x-amz-meta-sha256", Declared);
+        response.Metadata.Add("x-amz-meta-sha256-source", "platform-verified-copy");
+
+        (await DigestOfOneFile(response)).Should().Be(Declared);
+        lastFile!.DigestSource.Should().Be("Platform verified copy");
+    }
 }

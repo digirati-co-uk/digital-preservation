@@ -9,8 +9,10 @@ namespace DigitalPreservation.Common.Model.Transit;
 /// <remarks>
 /// A <b>declared</b> digest comes from the depositor: a supplied METS file, a BagIt manifest, or
 /// <c>x-amz-meta-sha256</c> on the S3 object. An <b>observed</b> one is computed by the platform from
-/// its own copy: S3's whole-file SHA-256 from the upload, or the pipeline's Siegfried hash (recorded
-/// under Brunnhilde, which runs it). Every one of them has to agree before a file is preserved.
+/// its own copy: S3's whole-file SHA-256 from the upload, the pipeline's Siegfried hash (recorded
+/// under Brunnhilde, which runs it), or the read-back of a copy the platform made itself. Every one
+/// of them has to agree before a file is preserved. The names are written into preserved METS, so
+/// they say what each source is, for a reader who has nothing else to go on.
 /// </remarks>
 public static class DigestSources
 {
@@ -18,7 +20,14 @@ public static class DigestSources
     public const string S3 = "S3";
 
     /// <summary>Declared: a SHA-256 in the S3 object's metadata, <c>x-amz-meta-sha256</c>.</summary>
-    public const string Declared = "Declared";
+    public const string S3Metadata = "S3 metadata";
+
+    /// <summary>
+    /// Observed: the SHA-256 the platform labelled its own copy with, after reading the copy back
+    /// (an export of a large file: <c>x-amz-meta-sha256-source: platform-verified-copy</c>, #527).
+    /// Not a depositor's declaration (#528 review).
+    /// </summary>
+    public const string PlatformVerifiedCopy = "Platform verified copy";
 
     /// <summary>Declared: the deposit's BagIt <c>manifest-sha256.txt</c>.</summary>
     public const string BagIt = "BagIt";
@@ -27,7 +36,7 @@ public static class DigestSources
     public const string Mets = "METS";
 
     private static readonly HashSet<string> DeclaredSources =
-        new([Declared, BagIt, Mets], StringComparer.OrdinalIgnoreCase);
+        new([S3Metadata, BagIt, Mets], StringComparer.OrdinalIgnoreCase);
 
     public static bool IsDeclared(string source) => DeclaredSources.Contains(source);
 
@@ -35,6 +44,23 @@ public static class DigestSources
     /// For example <c>declared: BagIt; observed: S3, Brunnhilde</c>, or null when there are none.
     /// This is what the METS records as the fixity's <c>messageDigestOriginator</c>.
     /// </summary>
+    /// <summary>The sources in a description <see cref="Describe"/> wrote, such as a METS records.</summary>
+    public static List<string> Parse(string? description) =>
+        (description ?? string.Empty)
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(part => part.StartsWith("declared:", StringComparison.OrdinalIgnoreCase) ? part["declared:".Length..]
+                : part.StartsWith("observed:", StringComparison.OrdinalIgnoreCase) ? part["observed:".Length..]
+                : part)
+            .SelectMany(part => part.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .ToList();
+
+    /// <summary>
+    /// Both descriptions' sources together, for a digest that hasn't changed (#528 review): a file
+    /// re-added to a METS keeps the sources recorded for it before, as well as gaining any new ones.
+    /// </summary>
+    public static string? Merge(string? recorded, string? incoming) =>
+        Describe(Parse(recorded).Concat(Parse(incoming)));
+
     public static string? Describe(IEnumerable<string?> sources)
     {
         var distinct = sources
