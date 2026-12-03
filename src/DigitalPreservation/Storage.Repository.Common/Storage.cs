@@ -320,6 +320,14 @@ public class Storage(
         }
     }
 
+    /// <summary>
+    /// The source of a SHA-256 declared in an object's metadata (decision B, #492): the platform's
+    /// own label on a verified copy, which is not a depositor's declaration (#528 review), or else the
+    /// depositor's S3 metadata.
+    /// </summary>
+    private static string DeclaredSourceFor(MetadataCollection metadata) =>
+        metadata.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy : DigestSources.S3Metadata;
+
     public async Task<Result<WorkingDirectory?>> GenerateDepositFileSystem(
         Uri location, 
         bool writeToStorage, 
@@ -389,10 +397,7 @@ public class Storage(
                     var observed = AwsChecksum.WholeFileSha256ToHex(
                         metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType);
                     var declared = metadata?.GetDeclaredSha256();
-                    // The platform's own label on a verified copy is not a depositor's declaration (#528 review).
-                    var declaredSource = declared is null ? null
-                        : metadata!.IsPlatformVerifiedCopy() ? DigestSources.PlatformVerifiedCopy
-                        : DigestSources.S3Metadata;
+                    var declaredSource = declared is null ? null : DeclaredSourceFor(metadata!);
                     wf.Digest = observed ?? declared;
                     // Recorded, and written to the METS, as the digest's source (decision B, #492).
                     wf.DigestSource = observed is not null ? DigestSources.S3 : declaredSource;

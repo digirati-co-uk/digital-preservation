@@ -814,7 +814,7 @@ public class MetsManagerTests
         var added = await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!);
         added.Success.Should().BeTrue(added.ErrorMessage);
 
-        var xml = await System.IO.File.ReadAllTextAsync(metsUri.LocalPath);
+        var xml = await System.IO.File.ReadAllTextAsync(metsUri.LocalPath, TestContext.Current.CancellationToken);
         xml.Should().Contain(">declared: S3 metadata, BagIt</premis:messageDigestOriginator>");
 
         var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
@@ -837,7 +837,7 @@ public class MetsManagerTests
         };
         (await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!)).Success.Should().BeTrue();
 
-        (await System.IO.File.ReadAllTextAsync(metsUri.LocalPath)).Should().NotContain("messageDigestOriginator");
+        (await System.IO.File.ReadAllTextAsync(metsUri.LocalPath, TestContext.Current.CancellationToken)).Should().NotContain("messageDigestOriginator");
         var parsed = (await parser.GetMetsFileWrapper(metsUri)).Value!;
         parsed.PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single()
             .DigestOriginator.Should().BeNull();
