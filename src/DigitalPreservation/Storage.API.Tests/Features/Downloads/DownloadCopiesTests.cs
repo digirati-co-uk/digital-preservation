@@ -175,8 +175,10 @@ public class DownloadCopiesTests
         A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
                 r.BucketName == DownloadsBucket && r.Key == "abc123/photo.tiff" && r.ContentType == "image/tiff"),
             A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+        // VerifiedCopy deletes a copy that reads back wrong (#527 review), and the download's own
+        // clean-up deletes it again with its marker: either way, it is gone.
         A.CallTo(() => s3.DeleteObjectAsync(DownloadsBucket, "abc123/photo.tiff", A<CancellationToken>._))
-            .MustHaveHappenedOnceExactly();
+            .MustHaveHappened();
     }
 
     [Fact]

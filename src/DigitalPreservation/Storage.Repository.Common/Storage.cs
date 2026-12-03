@@ -383,9 +383,11 @@ public class Storage(
                     // need to get these from METS-like
                     wf.ContentType = metadataResponse.Headers.ContentType;
                     // Only a SHA-256 of the whole file: a multipart upload's COMPOSITE checksum is not
-                    // the file's digest (RFC 009, decision A; #492).
+                    // the file's digest. Without one, a SHA-256 declared in the object's metadata
+                    // (RFC 009, decision A; #492).
                     wf.Digest = AwsChecksum.WholeFileSha256ToHex(
-                        metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType);
+                                    metadataResponse.ChecksumSHA256, metadataResponse.ChecksumType)
+                                ?? metadata?.GetDeclaredSha256();
                     var fileOriginalName = metadata?.GetOriginalName();
                     if (fileOriginalName != null)
                     {

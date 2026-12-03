@@ -134,8 +134,25 @@ public class VerifiedCopyTests
         result.Matches.Should().BeFalse();
         result.Multipart.Should().BeTrue();
         result.CopiedDigest.Should().NotBe(ContentDigest);
+        // #527 review: it was labelled with the expected digest, so it mustn't be left in place, by an
+        // export any more than a download.
+        A.CallTo(() => s3.DeleteObjectAsync("out-bucket", "deposit/big.bin", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task A_Mismatched_Copy_That_Cannot_Be_Deleted_Says_So()
+    {
+        GivenTheSourceIs(Content.Length);
+        GivenTheCopyReadsBackAs(Encoding.UTF8.GetBytes("ten bytes?"));
         A.CallTo(() => s3.DeleteObjectAsync(A<string>._, A<string>._, A<CancellationToken>._))
-            .MustNotHaveHappened();   // a mismatch is the caller's to handle: download removes it, export reports it
+            .ThrowsAsync(new AmazonS3Exception("access denied"));
+
+        var copying = () => CopyInParts(Request(), ContentDigest);
+
+        (await copying.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("*read back as*could not be deleted*")
+            .WithInnerException<AmazonS3Exception>();
     }
 
     [Fact]
@@ -224,7 +241,8 @@ public class VerifiedCopyTests
         await CopyInParts(Request(S3MetadataDirective.REPLACE), ContentDigest);
 
         A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
-                r.ContentType == "image/tiff" && r.Metadata.Count == 0), A<CancellationToken>._))
+                r.ContentType == "image/tiff" && r.Metadata.Count == 2 && r.Metadata["sha256"] == ContentDigest),
+                A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -285,4 +303,36 @@ public class VerifiedCopyTests
     [Fact]
     public void A_10_GB_File_Is_20_Parts_Of_512_MiB() =>
         VerifiedCopy.PartBytesFor(10L * 1024 * 1024 * 1024).Should().Be(VerifiedCopy.DefaultPartBytes);
+
+    /// <summary>
+    /// RFC 009 sections 1 and 3 (#492): a multipart copy has no whole-file SHA-256 from S3, so it
+    /// carries the digest as declared metadata, which the deposit reader uses for an exported file.
+    /// </summary>
+    [Fact]
+    public async Task A_Multipart_Copy_Declares_The_Expected_Digest_In_Lower_Case()
+    {
+        GivenTheSourceIs(Content.Length, "audio/mp4", ("x-amz-meta-original-name", "big file.m4a"));
+        GivenTheCopyReadsBackAs(Content);
+
+        await CopyInParts(Request(), ContentDigest.ToUpperInvariant());
+
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
+                r.Metadata["sha256"] == ContentDigest && r.Metadata["sha256-source"] == "platform-verified-copy"
+                && r.Metadata["original-name"] == "big file.m4a"),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task A_Multipart_Copy_Replaces_A_Declared_Digest_It_Was_Copied_With()
+    {
+        GivenTheSourceIs(Content.Length, "audio/mp4", ("x-amz-meta-sha256", new string('0', 64)));
+        GivenTheCopyReadsBackAs(Content);
+
+        await CopyInParts(Request(), ContentDigest);
+
+        A.CallTo(() => s3.InitiateMultipartUploadAsync(A<InitiateMultipartUploadRequest>.That.Matches(r =>
+                r.Metadata["sha256"] == ContentDigest && r.Metadata.Count == 2), A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
 }
