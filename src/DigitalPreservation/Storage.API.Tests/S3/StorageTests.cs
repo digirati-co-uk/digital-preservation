@@ -622,4 +622,58 @@ public class StorageTests
         result.Failure.Should().BeTrue();
         result.ErrorMessage.Should().Contain("does not have SHA256 Checksum");
     }
+
+    private const string HelloWorldBase64 = "uU0nuZNNPgilLlLX2n2r+sSE7+N6U4DukIj3rOLvzek=";
+    private const string HelloWorldHex = "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9";
+    private static readonly string Declared = new('a', 64);
+
+    /// <summary>
+    /// RFC 009 decision A (#492): a declared x-amz-meta-sha256 is the file's deposit digest when S3
+    /// has no SHA-256 of the whole file - none at all, or a composite one - and S3's own whole-file
+    /// SHA-256 wins when there is one.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, true)]                                  // no S3 SHA-256 (plain aws s3 cp)
+    [InlineData("28x0Qv2GPhyoiPhdfrpVMFUX7OfLZpJn/7fd0dqxW3M=-3", "COMPOSITE", true)]
+    [InlineData(HelloWorldBase64, "FULL_OBJECT", false)]
+    public async Task GenerateDepositFileSystem_Uses_A_Declared_Sha256_Only_Without_A_Whole_File_One(
+        string? checksumSha256, string? checksumType, bool declaredWins)
+    {
+        var response = new GetObjectMetadataResponse
+        {
+            ChecksumSHA256 = checksumSha256,
+            ChecksumType = checksumType is null ? null : new ChecksumType(checksumType)
+        };
+        response.Metadata.Add("x-amz-meta-sha256", Declared.ToUpperInvariant());
+
+        var digest = await DigestOfOneFile(response);
+
+        digest.Should().Be(declaredWins ? Declared : HelloWorldHex);
+    }
+
+    [Theory]
+    [InlineData("not-a-digest")]
+    [InlineData("abc123")]
+    public async Task GenerateDepositFileSystem_Ignores_A_Declared_Value_That_Is_Not_A_Sha256(string declared)
+    {
+        var response = new GetObjectMetadataResponse();
+        response.Metadata.Add("x-amz-meta-sha256", declared);
+
+        (await DigestOfOneFile(response)).Should().BeNull();
+    }
+
+    private async Task<string?> DigestOfOneFile(GetObjectMetadataResponse response)
+    {
+        A.CallTo(() => s3Client.ListObjectsV2Async(A<ListObjectsV2Request>._, A<CancellationToken>._))
+            .Returns(new ListObjectsV2Response
+            {
+                S3Objects = [new S3Object { Key = "deposits/abc123/objects/big.bin", Size = 6L << 30, LastModified = DateTime.UtcNow }]
+            });
+        A.CallTo(() => s3Client.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._)).Returns(response);
+
+        var result = await storage.GenerateDepositFileSystem(new Uri("s3://deposits-bucket/deposits/abc123/"), false, null, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        return result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single().Digest;
+    }
 }

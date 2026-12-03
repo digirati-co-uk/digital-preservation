@@ -51,6 +51,11 @@ public static class VerifiedCopy
     /// reading it back to verify it throws, so an unverified copy is never left behind. A copy that
     /// reads back with the wrong digest is returned with <c>Matches: false</c>: what to do with it is
     /// the caller's choice (a download removes it; an export reports it).
+    /// A multipart copy has no whole-file SHA-256 from S3, so it is written with
+    /// <paramref name="expectedSha256Hex"/> as its declared digest (<c>x-amz-meta-sha256</c>, RFC 009
+    /// sections 1 and 3): an exported deposit's large files then still carry a digest the deposit
+    /// reader can use. Metadata can only be set as an object is written, so it is the expected digest,
+    /// which the read-back then confirms; a copy that doesn't match is not used as it stands.
     /// </summary>
     /// <param name="expectedSha256Hex">The digest the copy must have, as hex (either case).</param>
     /// <param name="singleCopyMaxBytes">For tests: the size above which a multipart copy is used.</param>
@@ -79,7 +84,7 @@ public static class VerifiedCopy
             return new VerifiedCopyResult(copied == expected, copied, Multipart: false);
         }
 
-        await MultipartCopy(s3Client, request, source, size, PartBytesFor(size, partBytes), cancellationToken);
+        await MultipartCopy(s3Client, request, source, size, PartBytesFor(size, partBytes), expected, cancellationToken);
         string hashed;
         try
         {
@@ -112,7 +117,8 @@ public static class VerifiedCopy
     }
 
     private static async Task MultipartCopy(IAmazonS3 s3Client, CopyObjectRequest request,
-        GetObjectMetadataResponse source, long size, long partBytes, CancellationToken cancellationToken)
+        GetObjectMetadataResponse source, long size, long partBytes, string expectedSha256Hex,
+        CancellationToken cancellationToken)
     {
         var replace = request.MetadataDirective == S3MetadataDirective.REPLACE;
         var initiate = new InitiateMultipartUploadRequest
@@ -126,6 +132,7 @@ public static class VerifiedCopy
         {
             initiate.Metadata.Add(key, metadata[key]);
         }
+        initiate.Metadata.SetDeclaredSha256(expectedSha256Hex);
         CopyStandardHeaders(initiate, request, source, replace);
 
         var upload = await s3Client.InitiateMultipartUploadAsync(initiate, cancellationToken);

@@ -10,6 +10,13 @@ public static class S3Helpers
     public const string OriginalNameMetadataResponseKey = "x-amz-meta-original-name";
 
     /// <summary>
+    /// A file's declared SHA-256, as S3 user metadata: <c>x-amz-meta-sha256</c>, or
+    /// <c>aws s3 cp --metadata sha256=&lt;hex&gt;</c> (RFC 009 decision A, #492).
+    /// </summary>
+    public const string DeclaredSha256MetadataKey = "sha256";
+    public const string DeclaredSha256MetadataResponseKey = "x-amz-meta-sha256";
+
+    /// <summary>
     /// Writes the original-name S3 metadata, URL-encoded (issue #388 item 3.3). Two of the four
     /// writers used to write it raw instead, safe today only because they write names the platform
     /// chose (a managed deposit's folder name, or the deposit-file-system JSON's own file name) -
@@ -18,6 +25,25 @@ public static class S3Helpers
     /// </summary>
     public static void SetOriginalName(this MetadataCollection metadata, string name) =>
         metadata.Add(OriginalNameMetadataKey, WebUtility.UrlEncode(name));
+
+    /// <summary>
+    /// The SHA-256 declared in the object's metadata, as lower-case hex, or null if there is none or
+    /// it isn't 64 hex digits. A declaration, made by whoever uploaded the file: S3 doesn't check it.
+    /// The pipeline's own hash and Fedora's at import do, as every digest of a file has to agree.
+    /// </summary>
+    public static string? GetDeclaredSha256(this MetadataCollection metadata)
+    {
+        if (!metadata.Keys.Contains(DeclaredSha256MetadataResponseKey))
+        {
+            return null;
+        }
+        var value = metadata[DeclaredSha256MetadataResponseKey]?.Trim();
+        return value is { Length: 64 } && value.All(Uri.IsHexDigit) ? value.ToLowerInvariant() : null;
+    }
+
+    /// <summary>Declares <paramref name="sha256Hex"/> as the object's SHA-256, replacing any declaration it had.</summary>
+    public static void SetDeclaredSha256(this MetadataCollection metadata, string sha256Hex) =>
+        metadata[DeclaredSha256MetadataKey] = sha256Hex.ToLowerInvariant();
 
     /// <summary>The original-name S3 metadata, UrlDecoded, or null if the object doesn't carry one.</summary>
     public static string? GetOriginalName(this MetadataCollection metadata) =>
