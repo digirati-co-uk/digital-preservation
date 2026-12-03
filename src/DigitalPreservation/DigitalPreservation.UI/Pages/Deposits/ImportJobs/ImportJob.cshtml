@@ -64,7 +64,36 @@ ViewData["section"] = "deposits";
                     }
                     else
                     {
+                        var notScanned = Model.ImportJob.NotScanned ?? [];
+                        @if (notScanned.Count > 0)
+                        {
+                            @* RFC 009 decision C (#492): files ClamAV skipped at one of its limits, such as any
+                               file over 2 GB, are preserved like any other, but only once a person has said so. *@
+                            <div class="alert alert-warning" role="alert" aria-label="not scanned">
+                                <p class="mb-2">
+                                    <strong>@notScanned.Count file(s) were not fully virus-scanned.</strong>
+                                    ClamAV stopped at one of its limits (any file over 2 GB is one), so these were neither found clean nor found infected:
+                                </p>
+                                <ul class="mb-0">
+                                    @foreach (var id in notScanned)
+                                    {
+                                        <li>@id.GetPathUnderRoot(true)</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
                         <form class="single-submit" method="post" asp-page-handler="ExecuteDiffDirect">
+                            <input type="hidden" name="notScannedCount" value="@notScanned.Count"/>
+                            @if (notScanned.Count > 0)
+                            {
+                                <div class="form-check mb-3">
+                                    <input class="form-check-input" type="checkbox" value="true" required
+                                           name="confirmNotScanned" id="confirmNotScanned">
+                                    <label class="form-check-label" for="confirmNotScanned">
+                                        Preserve the @notScanned.Count file(s) above without a complete virus scan
+                                    </label>
+                                </div>
+                            }
                             @if (Model.ShowNormaliseMetsIds)
                             {
                                 @* Only offered alongside the METS ID migration (issue #188 step 3),
