@@ -17,6 +17,15 @@ public static class S3Helpers
     public const string DeclaredSha256MetadataResponseKey = "x-amz-meta-sha256";
 
     /// <summary>
+    /// Written beside <see cref="DeclaredSha256MetadataKey"/> when the platform labelled the object
+    /// itself, on a copy it has just read back and verified (#527 review): <c>x-amz-meta-sha256-source:
+    /// platform-verified-copy</c>. It tells that label apart from a depositor's declaration.
+    /// </summary>
+    public const string Sha256SourceMetadataKey = "sha256-source";
+    public const string Sha256SourceMetadataResponseKey = "x-amz-meta-sha256-source";
+    public const string PlatformVerifiedCopy = "platform-verified-copy";
+
+    /// <summary>
     /// Writes the original-name S3 metadata, URL-encoded (issue #388 item 3.3). Two of the four
     /// writers used to write it raw instead, safe today only because they write names the platform
     /// chose (a managed deposit's folder name, or the deposit-file-system JSON's own file name) -
@@ -44,6 +53,21 @@ public static class S3Helpers
     /// <summary>Declares <paramref name="sha256Hex"/> as the object's SHA-256, replacing any declaration it had.</summary>
     public static void SetDeclaredSha256(this MetadataCollection metadata, string sha256Hex) =>
         metadata[DeclaredSha256MetadataKey] = sha256Hex.ToLowerInvariant();
+
+    /// <summary>
+    /// Labels the object with <paramref name="sha256Hex"/> as a copy the platform made and verified
+    /// itself: the SHA-256, and <see cref="Sha256SourceMetadataKey"/> saying the platform wrote it.
+    /// </summary>
+    public static void SetPlatformVerifiedSha256(this MetadataCollection metadata, string sha256Hex)
+    {
+        metadata.SetDeclaredSha256(sha256Hex);
+        metadata[Sha256SourceMetadataKey] = PlatformVerifiedCopy;
+    }
+
+    /// <summary>Whether the object's SHA-256 label was written by the platform on a verified copy.</summary>
+    public static bool IsPlatformVerifiedCopy(this MetadataCollection metadata) =>
+        metadata.Keys.Contains(Sha256SourceMetadataResponseKey)
+        && string.Equals(metadata[Sha256SourceMetadataResponseKey]?.Trim(), PlatformVerifiedCopy, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The original-name S3 metadata, UrlDecoded, or null if the object doesn't carry one.</summary>
     public static string? GetOriginalName(this MetadataCollection metadata) =>

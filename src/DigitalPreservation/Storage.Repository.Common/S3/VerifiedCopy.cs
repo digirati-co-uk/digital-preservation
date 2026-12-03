@@ -49,13 +49,15 @@ public static class VerifiedCopy
     /// COPY directive would, except for object tags (see <see cref="CopyStandardHeaders"/>). An
     /// unfinished multipart copy is aborted if anything throws, and a finished one is deleted if
     /// reading it back to verify it throws, so an unverified copy is never left behind. A copy that
-    /// reads back with the wrong digest is returned with <c>Matches: false</c>: what to do with it is
-    /// the caller's choice (a download removes it; an export reports it).
+    /// reads back with the wrong digest is deleted too, and returned with <c>Matches: false</c> for the
+    /// caller to report (#527 review): it carries the expected digest as its label, so left in place it
+    /// would be a file labelled with a digest it is known not to have.
     /// A multipart copy has no whole-file SHA-256 from S3, so it is written with
-    /// <paramref name="expectedSha256Hex"/> as its declared digest (<c>x-amz-meta-sha256</c>, RFC 009
-    /// sections 1 and 3): an exported deposit's large files then still carry a digest the deposit
-    /// reader can use. Metadata can only be set as an object is written, so it is the expected digest,
-    /// which the read-back then confirms; a copy that doesn't match is not used as it stands.
+    /// <paramref name="expectedSha256Hex"/> as its SHA-256 label (<c>x-amz-meta-sha256</c>, RFC 009
+    /// sections 1 and 3), marked as the platform's own (<c>x-amz-meta-sha256-source:
+    /// platform-verified-copy</c>), not a depositor's declaration. An exported deposit's large files
+    /// then still carry a digest the deposit reader can use. Metadata can only be set as an object is
+    /// written, so it is the expected digest, which the read-back then confirms or the copy is deleted.
     /// </summary>
     /// <param name="expectedSha256Hex">The digest the copy must have, as hex (either case).</param>
     /// <param name="singleCopyMaxBytes">For tests: the size above which a multipart copy is used.</param>
@@ -97,6 +99,21 @@ public static class VerifiedCopy
             await DeleteQuietly(s3Client, request.DestinationBucket, request.DestinationKey);
             throw;
         }
+        if (hashed != expected)
+        {
+            // Not DeleteQuietly: if this copy can't be removed, it stays labelled with a digest it
+            // doesn't have, and the caller has to know that, not just that it didn't match.
+            try
+            {
+                await s3Client.DeleteObjectAsync(request.DestinationBucket, request.DestinationKey, CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException(
+                    $"The copy at s3://{request.DestinationBucket}/{request.DestinationKey} read back as {hashed}, " +
+                    $"not {expected}, and could not be deleted: it is labelled with a digest it doesn't have.", e);
+            }
+        }
         return new VerifiedCopyResult(hashed == expected, hashed, Multipart: true);
     }
 
@@ -132,7 +149,7 @@ public static class VerifiedCopy
         {
             initiate.Metadata.Add(key, metadata[key]);
         }
-        initiate.Metadata.SetDeclaredSha256(expectedSha256Hex);
+        initiate.Metadata.SetPlatformVerifiedSha256(expectedSha256Hex);
         CopyStandardHeaders(initiate, request, source, replace);
 
         var upload = await s3Client.InitiateMultipartUploadAsync(initiate, cancellationToken);
