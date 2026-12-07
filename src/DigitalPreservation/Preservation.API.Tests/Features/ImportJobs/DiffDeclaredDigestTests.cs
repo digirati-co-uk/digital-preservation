@@ -67,4 +67,52 @@ public class DiffDeclaredDigestTests
         combined.GetDistinctDigests().Should().BeEquivalentTo(S3Sha, Other);
         combined.GetSingleDigest().Should().BeNull();
     }
+
+    private static CombinedDirectory DepositWith(WorkingFile file) =>
+        new(directoryInDeposit: null, directoryInMets: null)
+        {
+            Directories =
+            [
+                new CombinedDirectory(
+                    directoryInDeposit: new WorkingDirectory { LocalPath = "objects", Name = "objects" },
+                    directoryInMets: null)
+                {
+                    Files = [new CombinedFile(file, null)]
+                }
+            ]
+        };
+
+    [Fact]
+    public void The_Whole_Deposit_Is_Checked_Before_The_Import_Container_Is_Built()
+    {
+        // e2e#146 found the diff answering with ToContainer's general 400 ("has different digests in
+        // deposit and mets"), because the disagreement is also two distinct digests and ToContainer
+        // runs first. FirstDeclaredDigestDisagreement runs before it, over every file in the deposit.
+        var deposit = DepositWith(DepositFile(Other));
+
+        GetDiffImportJobHandler.FirstDeclaredDigestDisagreement(deposit)
+            .Should().Be($"File objects/big.bin has S3's SHA-256 {S3Sha}, but its S3 metadata declares {Other}.");
+    }
+
+    [Fact]
+    public void A_Deposit_Whose_Declarations_Agree_Passes_The_Whole_Deposit_Check()
+    {
+        GetDiffImportJobHandler.FirstDeclaredDigestDisagreement(DepositWith(DepositFile(S3Sha))).Should().BeNull();
+        GetDiffImportJobHandler.FirstDeclaredDigestDisagreement(DepositWith(DepositFile(null))).Should().BeNull();
+    }
+
+    [Fact]
+    public void Why_The_Order_Matters_ToContainer_Would_Refuse_It_First_With_The_General_Message()
+    {
+        // A file that would otherwise go through: a size and a content type, as any deposit file has.
+        var file = DepositFile(Other);
+        file.Size = 11;
+        file.ContentType = "application/octet-stream";
+        var deposit = DepositWith(file);
+
+        var result = deposit.ToContainer(new Uri("https://example.com/repository/ag"), new Uri("s3://bucket/deposit"), "mets.xml");
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("has different digests in deposit and mets");
+    }
 }
