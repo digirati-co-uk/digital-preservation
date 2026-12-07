@@ -572,6 +572,7 @@ public class MetsParser(
                 }
 
                 string? digest = null;
+                string? digestOriginator = null;
                 long size = 0;
                 string? originalName = null;
                 Uri? storageLocation = null;
@@ -615,6 +616,7 @@ public class MetsParser(
                             if (algorithm == "sha256")
                             {
                                 digest = fixity.Element(XNames.PremisMessageDigest)?.Value;
+                                digestOriginator = fixity.Element(XNames.PremisMessageDigestOriginator)?.Value;
                             }
                         }
 
@@ -645,6 +647,7 @@ public class MetsParser(
                                 premisMetadata = new FileFormatMetadata
                                 {
                                     Digest = digest,
+                                    DigestOriginator = digestOriginator,
                                     Source = Constants.Mets,
                                     PronomKey = key,
                                     FormatName = name,
@@ -659,7 +662,8 @@ public class MetsParser(
                             Source = Constants.Mets,
                             PronomKey = "UNKNOWN",
                             FormatName = "",
-                            Digest = digest
+                            Digest = digest,
+                            DigestOriginator = digestOriginator
                         };
 
                         extentMetadata = ParseExtentMetadata(techMd);
@@ -785,6 +789,7 @@ public class MetsParser(
                     ContentType = mimeType,
                     LocalPath = flocat,
                     Digest = digest,
+                    DigestOriginator = digestOriginator,
                     Size = size,
                     Name = label ?? parts[^1],
                     Metadata =

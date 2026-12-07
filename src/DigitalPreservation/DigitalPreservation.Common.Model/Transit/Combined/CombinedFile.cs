@@ -402,6 +402,24 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
         return null;
     }
 
+    /// <summary>
+    /// Which digests this file had (#492): as the METS recorded them, or else from the deposit's own
+    /// sources. A METS digest with nothing else known about it came from a supplied METS.
+    /// </summary>
+    public string? GetDigestSourcesDescription()
+    {
+        if (FileInMets?.DigestOriginator.HasText() is true)
+        {
+            return FileInMets.DigestOriginator;
+        }
+        var sources = FileInDeposit?.GetDigestSources() ?? [];
+        if (sources.Count == 0 && FileInMets?.Digest.HasText() is true)
+        {
+            sources.Add(DigestSources.Mets);
+        }
+        return DigestSources.Describe(sources);
+    }
+
     public List<string> GetDistinctDigests()
     {
         var distinctDigests = new List<string>
