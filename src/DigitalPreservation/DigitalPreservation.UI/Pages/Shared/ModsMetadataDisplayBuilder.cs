@@ -53,6 +53,13 @@ public static class ModsMetadataDisplayBuilder
             resourceBase.EffectiveRecordInfo), profile, logger);
     }
 
+    /// <summary>
+    /// The rights statement for a file page's "Evaluated rights" row: what applies after inheritance,
+    /// whether or not the file has one of its own. The row used to appear only for a file with its own
+    /// rights statement, and then showed that one's URI, so a file that inherited showed nothing (#533).
+    /// </summary>
+    public static Uri? EvaluatedRights(ResourceBase? resource) => resource?.EffectiveRightsStatement;
+
     /// <summary>The explicit and effective MODS values of one node, whichever transit type it came from.</summary>
     private sealed record ModsDisplayInputs(
         List<string>? Access,

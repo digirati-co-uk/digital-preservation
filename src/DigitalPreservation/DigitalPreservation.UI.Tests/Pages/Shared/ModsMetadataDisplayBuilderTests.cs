@@ -40,6 +40,20 @@ public class ModsMetadataDisplayBuilderTests
         new() { RecordIdentifiers = [new RecordIdentifier { Source = "EMu", Value = value }] };
 
     [Fact]
+    public void EvaluatedRights_Is_The_Inherited_Statement_For_A_File_With_None_Of_Its_Own()
+    {
+        // #533: the file page's "Evaluated rights" row was blank for a file that only inherited.
+        var inherits = Resource(rights: null, effectiveRights: RightsA);
+        var overrides = Resource(rights: RightsB, effectiveRights: RightsB);
+        var none = Resource();
+
+        ModsMetadataDisplayBuilder.EvaluatedRights(inherits).Should().Be(RightsA);
+        ModsMetadataDisplayBuilder.EvaluatedRights(overrides).Should().Be(RightsB);
+        ModsMetadataDisplayBuilder.EvaluatedRights(none).Should().BeNull();
+        ModsMetadataDisplayBuilder.EvaluatedRights(null).Should().BeNull();
+    }
+
+    [Fact]
     public void ExplicitAndEffectiveEqual_OneNonInheritedItemPerField()
     {
         var recordInfo = SingleIdentifier("AA1");
