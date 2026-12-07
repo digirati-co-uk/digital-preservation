@@ -6,6 +6,7 @@ using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
 using DigitalPreservation.Common.Model.Transit.Combined;
+using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
 using DigitalPreservation.Core.Auth;
 using DigitalPreservation.Utils;
 using DigitalPreservation.Workspace;
@@ -123,6 +124,11 @@ public class GetDiffImportJobHandler(
             var combinedFile = combined.FindFile(relativeLocalPath)!; // because it came from a URI not a file path
             combinedFilesByBinaryId[binary.Id] = combinedFile;
             
+            if (DeclaredDigestDisagreement(combinedFile.FileInDeposit, relativeLocalPath) is { } disagreement)
+            {
+                logger.LogWarning(disagreement);
+                return Result.FailNotNull<ImportJob>(ErrorCodes.Conflict, disagreement);
+            }
             if (combinedFile.FileInMets is null)
             {
                 var message = $"Could not find file {relativeLocalPath} in METS file.";
@@ -344,6 +350,33 @@ public class GetDiffImportJobHandler(
     /// </summary>
     internal static bool IsRename(string? existingName, string? sourceName) =>
         sourceName.HasText() && existingName != sourceName;
+
+    /// <summary>
+    /// Why a deposit file can't be preserved because its declared SHA-256 disagrees with S3's own
+    /// whole-file one, or null when it doesn't (#492, Tom's decision, RFC 009 amended in
+    /// digital-preservation-docs#99). A declaration is the depositor's statement of what the file
+    /// should be, so a difference means something has gone wrong. The platform's label on its own
+    /// verified copy is held to the same rule.
+    /// </summary>
+    internal static string? DeclaredDigestDisagreement(WorkingFile? fileInDeposit, string relativeLocalPath)
+    {
+        if (fileInDeposit is null || !fileInDeposit.Digest.HasText())
+        {
+            return null;
+        }
+        var differing = fileInDeposit.Metadata
+            .OfType<DigestMetadata>()
+            .FirstOrDefault(m => m.Source is DigestSources.S3Metadata or DigestSources.PlatformVerifiedCopy
+                                 && m.Digest.HasText() && m.Digest != fileInDeposit.Digest);
+        if (differing is null)
+        {
+            return null;
+        }
+        var what = differing.Source == DigestSources.PlatformVerifiedCopy
+            ? "the platform's label on its copy says"
+            : "its S3 metadata declares";
+        return $"File {relativeLocalPath} has S3's SHA-256 {fileInDeposit.Digest}, but {what} {differing.Digest}.";
+    }
 
     /// <summary>
     /// The binaries being added or patched whose virus scan didn't complete: ClamAV skipped them at

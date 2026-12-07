@@ -437,6 +437,12 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
         if (bagItEntry != null && FileInDeposit!.Modified <= bagItEntry.Timestamp)
             distinctDigests.Add(bagItEntry.Digest ?? string.Empty);
 
+        // A declared SHA-256 kept beside S3's own (#492): shown, so a disagreement is visible.
+        distinctDigests.AddRange(FileInDeposit?.Metadata
+            .OfType<DigestMetadata>()
+            .Where(m => m.Source is DigestSources.S3Metadata or DigestSources.PlatformVerifiedCopy)
+            .Select(m => m.Digest ?? string.Empty) ?? []);
+
         return distinctDigests.Where(digest => digest.HasText())
             .Distinct()
             .ToList();

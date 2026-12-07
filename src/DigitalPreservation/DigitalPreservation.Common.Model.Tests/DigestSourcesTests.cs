@@ -117,4 +117,26 @@ public class DigestSourcesTests
         DigestSources.IsDeclared(DigestSources.PlatformVerifiedCopy).Should().BeFalse();
         DigestSources.IsDeclared(DigestSources.S3Metadata).Should().BeTrue();
     }
+    [Fact]
+    public void Mismatched_Digests_Are_Reported_With_Each_Source_And_Digest()
+    {
+        // #531 review: if a declaration disagrees with the pipeline (or a BagIt manifest), Add to METS
+        // stops here first, so this message has to say which disagree, not just that some do.
+        var other = new string('a', 64);
+        var file = new WorkingFile
+        {
+            LocalPath = "objects/b.txt", Modified = DateTime.UtcNow,
+            Digest = Sha, DigestSource = DigestSources.S3,
+            Metadata =
+            [
+                new DigestMetadata { Source = DigestSources.S3Metadata, Digest = other },
+                new FileFormatMetadata { Source = "Brunnhilde", Digest = Sha, PronomKey = "fmt/111" }
+            ]
+        };
+
+        var act = () => file.GetDigestMetadata();
+
+        act.Should().Throw<MetadataException>().WithMessage(
+            $"Digests for objects/b.txt are not all the same: S3 {Sha}, S3 metadata {other}, Brunnhilde {Sha}.");
+    }
 }

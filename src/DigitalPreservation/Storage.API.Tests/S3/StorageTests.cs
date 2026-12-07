@@ -664,7 +664,7 @@ public class StorageTests
         lastFile!.DigestSource.Should().BeNull();
     }
 
-    private async Task<string?> DigestOfOneFile(GetObjectMetadataResponse response)
+    private async Task<string?> DigestOfOneFile(GetObjectMetadataResponse response, Action<WorkingBase>? decorator = null)
     {
         A.CallTo(() => s3Client.ListObjectsV2Async(A<ListObjectsV2Request>._, A<CancellationToken>._))
             .Returns(new ListObjectsV2Response
@@ -673,14 +673,14 @@ public class StorageTests
             });
         A.CallTo(() => s3Client.GetObjectMetadataAsync(A<GetObjectMetadataRequest>._, A<CancellationToken>._)).Returns(response);
 
-        var result = await storage.GenerateDepositFileSystem(new Uri("s3://deposits-bucket/deposits/abc123/"), false, null, CancellationToken.None);
+        var result = await storage.GenerateDepositFileSystem(new Uri("s3://deposits-bucket/deposits/abc123/"), false, decorator, CancellationToken.None);
 
         result.Success.Should().BeTrue(result.ErrorMessage);
-        lastFile = result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single();
+        lastFile =result.Value!.Directories.Single(d => d.LocalPath == "objects").Files.Single();
         return lastFile.Digest;
     }
 
-    private DigitalPreservation.Common.Model.Transit.WorkingFile? lastFile;
+    private WorkingFile? lastFile;
     [Fact]
     public async Task GenerateDepositFileSystem_Records_The_Platforms_Own_Label_As_A_Verified_Copy_Not_A_Declaration()
     {
@@ -691,5 +691,64 @@ public class StorageTests
 
         (await DigestOfOneFile(response)).Should().Be(Declared);
         lastFile!.DigestSource.Should().Be("Platform verified copy");
+    }
+    // #492, Tom's decision (RFC 009 amended in digital-preservation-docs#99): when an object has S3's
+    // own whole-file SHA-256 and a declared one, both are kept, so they must agree.
+
+    private static GetObjectMetadataResponse FullObjectWithDeclaration(string declared, bool platformCopy = false)
+    {
+        var response = new GetObjectMetadataResponse { ChecksumSHA256 = HelloWorldBase64, ChecksumType = ChecksumType.FULL_OBJECT };
+        response.Metadata.Add("x-amz-meta-sha256", declared);
+        if (platformCopy)
+        {
+            response.Metadata.Add("x-amz-meta-sha256-source", "platform-verified-copy");
+        }
+        return response;
+    }
+
+    private static List<DigitalPreservation.Common.Model.Transit.Extensions.Metadata.DigestMetadata> Declarations(WorkingFile file) =>
+        file.Metadata.OfType<DigitalPreservation.Common.Model.Transit.Extensions.Metadata.DigestMetadata>().ToList();
+
+    [Fact]
+    public async Task GenerateDepositFileSystem_Keeps_A_Declaration_That_Agrees_With_S3_As_A_Second_Source()
+    {
+        (await DigestOfOneFile(FullObjectWithDeclaration(HelloWorldHex))).Should().Be(HelloWorldHex);
+
+        lastFile!.DigestSource.Should().Be("S3");
+        Declarations(lastFile).Should().ContainSingle(m => m.Source == "S3 metadata" && m.Digest == HelloWorldHex);
+        DigestSources.Describe(lastFile.GetDigestSources()).Should().Be("declared: S3 metadata; observed: S3");
+    }
+
+    [Fact]
+    public async Task GenerateDepositFileSystem_Keeps_A_Declaration_That_Disagrees_And_The_Deposit_Is_Still_Read()
+    {
+        // The diff stops it; reading the deposit must not (#524's lesson).
+        (await DigestOfOneFile(FullObjectWithDeclaration(Declared))).Should().Be(HelloWorldHex);
+
+        Declarations(lastFile!).Should().ContainSingle(m => m.Source == "S3 metadata" && m.Digest == Declared);
+    }
+
+    [Fact]
+    public async Task GenerateDepositFileSystem_Ignores_A_Malformed_Declaration_Beside_S3s_Own_Sha256()
+    {
+        (await DigestOfOneFile(FullObjectWithDeclaration("not-a-digest"))).Should().Be(HelloWorldHex);
+
+        Declarations(lastFile!).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GenerateDepositFileSystem_Holds_The_Platforms_Own_Label_To_The_Same_Rule()
+    {
+        (await DigestOfOneFile(FullObjectWithDeclaration(Declared, platformCopy: true))).Should().Be(HelloWorldHex);
+
+        Declarations(lastFile!).Should().ContainSingle(m => m.Source == "Platform verified copy" && m.Digest == Declared);
+    }
+
+    [Fact]
+    public async Task GenerateDepositFileSystem_Keeps_The_Declaration_When_The_Decorator_Replaces_The_Files_Metadata()
+    {
+        await DigestOfOneFile(FullObjectWithDeclaration(HelloWorldHex), decorator: wb => wb.Metadata = []);
+
+        Declarations(lastFile!).Should().ContainSingle(m => m.Source == "S3 metadata");
     }
 }

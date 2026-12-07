@@ -219,9 +219,15 @@ public class WorkingFile : WorkingBase
                 Timestamp = digestMetadata.Select(m => m.Timestamp).Max()
             };
         }
-        // What to do if we have MISMATCHED digests?
-        // Going to throw an exception for now but come back to this
-        throw new MetadataException($"Digests for {LocalPath} are not all the same");
+        // Mismatched digests stop the file being added to the METS. Name each source and digest, so
+        // the person can see which disagree (#531 review): S3's own first, then the rest.
+        var named = new List<string>();
+        if (Digest.HasText())
+        {
+            named.Add($"{DigestSource ?? "the deposit file"} {Digest}");
+        }
+        named.AddRange(digestMetadata.Select(m => $"{m.Source} {m.Digest}"));
+        throw new MetadataException($"Digests for {LocalPath} are not all the same: {string.Join(", ", named)}.");
     }
 
     public VirusScanMetadata? GetVirusScanMetadata()
