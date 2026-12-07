@@ -35,8 +35,10 @@ public class FedoraDbRowMappingTests
 
         rows.Should().HaveCount(2);
         rows[0].FedoraId.Should().Be("info:fedora/bm-492-10gb/objects/large-10gb.bin");
-        rows[0].ContentSize.Should().Be(TenGigabytes);
+        // Widened before comparing, so this still compiles if the property goes back to an int, and the
+        // test then fails at run time on the mapping above, not at build (#532 review).
+        Convert.ToInt64(rows[0].ContentSize).Should().Be(TenGigabytes);
         rows[0].MimeType.Should().Be("application/octet-stream");
-        rows[1].ContentSize.Should().Be(15);
+        Convert.ToInt64(rows[1].ContentSize).Should().Be(15);
     }
 }
