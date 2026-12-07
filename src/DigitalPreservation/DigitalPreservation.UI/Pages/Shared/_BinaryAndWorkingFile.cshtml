@@ -1,5 +1,6 @@
 ﻿@using DigitalPreservation.Common.Model
 @using DigitalPreservation.Common.Model.Transit.Extensions.Metadata
+@using DigitalPreservation.UI.Pages.Shared
 @using DigitalPreservation.Utils
 
 @model (DigitalPreservation.Common.Model.Binary?, DigitalPreservation.Common.Model.Transit.WorkingFile?) 
@@ -138,10 +139,13 @@
         <tr>
             <th scope="row">Evaluated rights</th>
             <td>@{
-                    if (workingFile.RightsStatement != null)
+                    // What applies after inheritance, whether or not the file has a rights statement of
+                    // its own (#533): this row used to be blank for a file that only inherited one.
+                    var evaluatedRights = ModsMetadataDisplayBuilder.EvaluatedRights(workingFile);
+                    if (evaluatedRights != null)
                     {
-                        <strong>@RightsStatement.GetShortLabel(workingFile.EffectiveRightsStatement)</strong>
-                        <span>@workingFile.RightsStatement</span>
+                        <strong>@RightsStatement.GetShortLabel(evaluatedRights)</strong>
+                        <span>@evaluatedRights</span>
                     }
                 }</td>
         </tr>
