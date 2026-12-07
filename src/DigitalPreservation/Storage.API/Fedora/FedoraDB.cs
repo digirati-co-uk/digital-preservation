@@ -13,7 +13,6 @@ public class FedoraDB
     private readonly Converters? converters;
 
     private int basicContainer;
-    private int fedoraArchivalGroup;
     private int leedsArchivalGroup;
     private int binary;
 
@@ -62,11 +61,13 @@ public class FedoraDB
     {
         var knownTypes = GetConnection().Query<RdfType>("SELECT id, rdf_type_uri FROM search_rdf_type").ToList();
 
+        // These are RDF type identifiers, matched as strings against Fedora's search_rdf_type table.
+        // Nothing connects to them, and Fedora spells them with http.
         basicContainer = knownTypes.Single(t => t.RdfTypeUri == "http://www.w3.org/ns/ldp#BasicContainer").Id;
-        fedoraArchivalGroup = knownTypes
-            .Single(t => t.RdfTypeUri == "http://fedora.info/definitions/v4/repository#ArchivalGroup").Id;
+        var fedoraArchivalGroup = knownTypes
+            .Single(t => t.RdfTypeUri == "http://fedora.info/definitions/v4/repository#ArchivalGroup").Id; // NOSONAR: S5332 - an identifier, not a connection
         leedsArchivalGroup = knownTypes.Single(t => t.RdfTypeUri == "http://purl.org/dc/dcmitype/Collection").Id;
-        binary = knownTypes.Single(t => t.RdfTypeUri == "http://fedora.info/definitions/v4/repository#Binary").Id;
+        binary = knownTypes.Single(t => t.RdfTypeUri == "http://fedora.info/definitions/v4/repository#Binary").Id; // NOSONAR: S5332 - an identifier, not a connection
 
         return $"({basicContainer},{fedoraArchivalGroup},{leedsArchivalGroup},{binary})";
     }
@@ -220,7 +221,9 @@ class SearchRowWithType
     public required string FedoraId { get; set; }
     public DateTime Created { get; set; }
     public DateTime Modified { get; set; }
-    public int ContentSize { get; set; }
+    // Fedora's content_size is a bigint. As an int, any row for a file over 2 GB failed to map, and
+    // took the whole search page or container listing down with it (#492).
+    public long ContentSize { get; set; }
     public string? MimeType { get; set; }
     public int RdfTypeId { get; set; }
     public List<int> RdfTypeIds { get; set; } = [];
