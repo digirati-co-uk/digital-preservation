@@ -85,6 +85,14 @@ public class GetDiffImportJobHandler(
             return Result.FailNotNull<ImportJob>(combinedResult.ErrorCode!, combinedResult.ErrorMessage);
         }
         var combined = combinedResult.Value;
+        // Before ToContainer: a declaration that disagrees with S3 is also two different digests,
+        // which ToContainer refuses with a general 400 that blames the METS. Checked here first, so
+        // the diff says what is actually wrong (#492, digital-preservation-e2e-tests#146).
+        if (FirstDeclaredDigestDisagreement(combined) is { } declaredDisagreement)
+        {
+            logger.LogWarning(declaredDisagreement);
+            return Result.FailNotNull<ImportJob>(ErrorCodes.Conflict, declaredDisagreement);
+        }
         // We might update this from the METS file later
         var agName = request.Deposit.ArchivalGroupName ?? existingArchivalGroup?.Name ?? combined.DirectoryInDeposit!.Name;
         if (agName.IsNullOrWhiteSpace() || agName == WorkingDirectory.DefaultRootName)
@@ -124,11 +132,6 @@ public class GetDiffImportJobHandler(
             var combinedFile = combined.FindFile(relativeLocalPath)!; // because it came from a URI not a file path
             combinedFilesByBinaryId[binary.Id] = combinedFile;
             
-            if (DeclaredDigestDisagreement(combinedFile.FileInDeposit, relativeLocalPath) is { } disagreement)
-            {
-                logger.LogWarning(disagreement);
-                return Result.FailNotNull<ImportJob>(ErrorCodes.Conflict, disagreement);
-            }
             if (combinedFile.FileInMets is null)
             {
                 var message = $"Could not find file {relativeLocalPath} in METS file.";
@@ -352,11 +355,22 @@ public class GetDiffImportJobHandler(
         sourceName.HasText() && existingName != sourceName;
 
     /// <summary>
-    /// Why a deposit file can't be preserved because its declared SHA-256 disagrees with S3's own
-    /// whole-file one, or null when it doesn't (#492, Tom's decision, RFC 009 amended in
+    /// The first deposit file that can't be preserved because its declared SHA-256 disagrees with S3's own
+    /// whole-file one, or null when none does (#492, Tom's decision, RFC 009 amended in
     /// digital-preservation-docs#99). A declaration is the depositor's statement of what the file
     /// should be, so a difference means something has gone wrong. The platform's label on its own
     /// verified copy is held to the same rule.
+    /// </summary>
+    internal static string? FirstDeclaredDigestDisagreement(CombinedDirectory combined)
+    {
+        var (_, files) = combined.Flatten();
+        return files
+            .Select(f => DeclaredDigestDisagreement(f.FileInDeposit, f.LocalPath ?? f.FileInDeposit?.LocalPath ?? ""))
+            .FirstOrDefault(d => d is not null);
+    }
+
+    /// <summary>
+    /// One file's declared-digest disagreement; see <see cref="FirstDeclaredDigestDisagreement"/>.
     /// </summary>
     internal static string? DeclaredDigestDisagreement(WorkingFile? fileInDeposit, string relativeLocalPath)
     {
