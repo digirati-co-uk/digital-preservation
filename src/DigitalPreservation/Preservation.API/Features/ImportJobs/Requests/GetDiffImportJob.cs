@@ -350,6 +350,7 @@ public class GetDiffImportJobHandler(
     /// </summary>
     internal static bool IsRename(string? existingName, string? sourceName) =>
         sourceName.HasText() && existingName != sourceName;
+
     /// <summary>
     /// Why a deposit file can't be preserved because its declared SHA-256 disagrees with S3's own
     /// whole-file one, or null when it doesn't (#492, Tom's decision, RFC 009 amended in

@@ -872,4 +872,32 @@ public class MetsManagerTests
             .PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single();
         readBack.DigestOriginator.Should().Be("declared: BagIt; observed: S3, Platform verified copy");
     }
+    /// <summary>
+    /// #531 review: with no pipeline run, a declaration that disagrees with S3's own SHA-256 is the
+    /// only metadata-level digest, so it is the one written to the METS. Nothing wrong is preserved:
+    /// the diff refuses the file straight after (GetDiffImportJobHandler.DeclaredDigestDisagreement,
+    /// which runs before the METS checks). This pins the behaviour, so the METS and the deposit page
+    /// disagreeing in that window is expected, not a surprise.
+    /// </summary>
+    [Fact]
+    public async Task With_No_Pipeline_A_Disagreeing_Declaration_Is_What_The_Mets_Records_Until_The_Diff_Refuses_It()
+    {
+        const string s3Sha = "801d4a031510adb61ae11412c1554fbaa769a6b4428225ad87a489f92889f105";
+        var declared = new string('a', 64);
+        var metsUri = new Uri(new FileInfo("Outputs/mets-declared-disagrees.xml").FullName);
+        var created = await metsManager.CreateStandardMets(metsUri, "Declared digest disagrees");
+        var file = new WorkingFile
+        {
+            ContentType = "text/plain", Digest = s3Sha, DigestSource = DigestSources.S3,
+            LocalPath = "objects/b.txt", Size = 9, Name = "b.txt", Modified = DateTime.UtcNow,
+            Metadata = [new DigestMetadata { Source = DigestSources.S3Metadata, Digest = declared }]
+        };
+
+        (await metsManager.HandleSingleFileUpload(metsUri, file, created.Value!.ETag!)).Success.Should().BeTrue();
+
+        var readBack = (await parser.GetMetsFileWrapper(metsUri)).Value!
+            .PhysicalStructure!.Directories.Single(d => d.Name == FolderNames.Objects).Files.Single();
+        readBack.Digest.Should().Be(declared, "the declaration is the only metadata-level digest when no pipeline has run");
+        readBack.DigestOriginator.Should().Be("declared: S3 metadata; observed: S3");
+    }
 }
