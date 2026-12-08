@@ -240,7 +240,7 @@ A notice for any other service needs no action beyond a restart at a convenient 
 
 ## Rolling out the RFC 010 changes to test and production (#465)
 
-This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Later steps (#440, #443, #452) add their own sections here. For #452, that means a rehearsed rollback.
+This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Section E covers #440. Later steps (#443, #452) add their own sections here. For #452, that means a rehearsed rollback.
 
 ### What changes, and where it is now
 
@@ -252,6 +252,7 @@ Status as of 2 December 2026:
 | **B.** preservation-ops #85, per environment | The four `{env}-fedora-*` alarms | Nothing | ✅ applied | – | – |
 | **C.** preservation-ops #89 + #92 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names | **Fedora** | ✅ applied and tested (#92 is applied from its branch, not merged yet) | – (task definition `dlip-pres-test-fedora:5`) | – (`dlip-pres-prod-fedora:6`) |
 | **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0`: the release brings 46 commits and 2 migrations | – runs an image from 27 October (about `v1.3.4`): the release brings all of `v1.4.0` as well, and **6 migrations**. This is the first full release to production since October |
+| **E.** preservation-ops #94 | The Storage API and importer reach Fedora through an internal load balancer, over HTTP (#440, decision D3) | **Fedora, the Storage API and the importer** | ✅ applied and tested, 8 Dec (results on #440) | – | – |
 | digital-preservation #516 | Runbook corrections | Nothing | Documentation | | |
 
 ### Before any window
@@ -275,6 +276,8 @@ Status as of 2 December 2026:
 **Within an environment:** B, then C, then D. B and C can share a window. D can be a different day.
 - B first, so its alarms watch C's Fedora restart.
 - C and D are independent: D's code works against the old and the new Fedora settings.
+
+**E needs C's window.** On ops `main`, `module.fedora` includes #94's second load balancer, so C's `-target=module.fedora` plan can't run until E's base step is applied, and it then makes E's Fedora change too. Do them together: apply E's base before the window, then apply C and E's services in one window, with one Fedora restart. #440 asks for this ("ideally in the same window as #441"). **Gate:** D3 confirmed by Frank.
 
 **Across environments:** dev (done), then test, then production. Move on only when:
 
@@ -392,6 +395,81 @@ So **rolling back leaves all six migrations in place.** Don't run any `Down` mig
 
 Use `deploy.yml`, or re-tag each image with the environment's name and force a new deployment of each service. Leave the migrations in place, as above.
 
+### E. Fedora on a private path: #94 (per environment, in C's window)
+
+What it adds, per environment:
+- a private Route 53 zone, `internal.dlip.digirati.io`, visible only inside that VPC;
+- an internal load balancer, `mx-internal`, with access logs under `mx-internal/`;
+- Fedora registered on it, as well as on `mx-private`;
+- two security groups: only the Storage API and the importer can reach it;
+- `Fedora__Root` for those two services becomes `http://fedora-<env>.internal.dlip.digirati.io/fcrepo/rest/`.
+
+Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's step 7.
+
+1. **Base, any time before the window (restarts nothing).** From `infrastructure/<env>/base`:
+   ```bash
+   terraform plan -target=aws_route53_zone.internal -target=module.multiplexor_internal \
+     -target=aws_s3_bucket_policy.allow_lb_logging -target=aws_s3_bucket_lifecycle_configuration.logging -out=base.tfplan
+   terraform apply base.tfplan
+   ```
+   - **Expect:** 5 to add, 2 to change (the logging bucket's policy and lifecycle), nothing destroyed.
+   - **If it fails with** `InvalidConfigurationRequest: Access Denied for bucket: dlip-pres-logging`, plan and apply again. It happened on dev: the load balancer turned on access logging before the new bucket policy had taken effect, and Terraform then replaced the load balancer, which is harmless while nothing uses it.
+   - **Check:** `aws elbv2 describe-load-balancers --names <name>` (`test-mx-internal` or `prod-mx-internal`; dev's is `dlip-pres-mx-internal`) shows `internal` and `active`. The load balancer's attributes show `access_logs.s3.prefix = mx-internal` and an idle timeout of 4000.
+2. **The database scan, before the window.** Run the scan from #440 on that environment's Storage API and Preservation API databases.
+   - **Expect:** no Fedora host or `fcrepo` path, except in `import_jobs.commit_transaction`.
+   - Other hits on dev were all false positives: paths like `kickoff/fedora-camp/…` and file names like `Fedora-Usage-Principles.docx`.
+3. **At the start of the window,** as well as scaling the importer to zero (Before any window), check that no job is mid-commit. On the Storage API database:
+   ```sql
+   select id from import_jobs where active and commit_transaction is not null;
+   ```
+   **Expect no rows.** A job saved mid-commit keeps the old Fedora host for its reconciler check, until digital-preservation#540 is deployed.
+4. **Services, with C.** From `infrastructure/<env>/services`, plan C and E together, with `-target`:
+   ```bash
+   terraform plan -out=services.tfplan \
+     -target=module.fedora -target=module.storage_api -target=module.storage_api_task \
+     -target=module.storage_api_importer_task -target=aws_ecs_service.storage_api_importer \
+     -target=aws_security_group.fedora_from_internal_lb -target=aws_security_group.fedora_internal_client \
+     -target=aws_vpc_security_group_egress_rule.fedora_internal_client_to_lb \
+     -target=aws_vpc_security_group_ingress_rule.fedora_from_internal_lb \
+     -target=aws_vpc_security_group_ingress_rule.internal_lb_from_fedora_client
+   ```
+   - **Expect:**
+     - C's Fedora changes (see C, step 2);
+     - Fedora's service gets a second `load_balancer` block. Its existing `mx-private` target group stays, though the plan shows it as removed and added again;
+     - Fedora's internal target group, listener rule, Route 53 record, and an unused `-web` security group that the module always creates;
+     - the two security groups and three rules;
+     - the Storage API and importer task definitions replaced, with **only `Fedora__Root`** changed;
+     - their services updated with the new task definition and security group.
+   - **Anything else in the untargeted plan** is something else on ops `main` that this environment hasn't had yet. Apply it only if you know what it is. On dev, that was #512's `storage_api_abort_multipart` policy.
+   - **Note for rollback:** the Storage API's and importer's current task definition revisions.
+5. `terraform apply services.tfplan`. **Fedora, the Storage API and the importer restart.** On dev, Fedora was down for about 2 minutes.
+6. **Check:**
+   - **Both of Fedora's target groups are healthy:**
+     ```bash
+     for tg in dlip-pres-<env>-fedora dlip-pres-<env>-fedora-internal; do
+       arn=$(aws elbv2 describe-target-groups --names $tg --query "TargetGroups[0].TargetGroupArn" --output text)
+       aws elbv2 describe-target-health --target-group-arn $arn --query "TargetHealthDescriptions[].TargetHealth.State"
+     done
+     ```
+   - **The running Storage API and importer tasks** have the new `Fedora__Root`.
+   - **A small import completes** (C, step 5 covers this too).
+   - **Within 10 minutes, the access logs show the traffic on the new path:** `mx-internal` has Fedora requests from 10.x or 172.x addresses only, and `mx-private` has **none from the NAT gateway's address**. #440 has the commands.
+   - **`https://fedora-<env>.dlip.digirati.io/fcrepo/rest/` still answers 401** without credentials. The runbook uses it.
+7. **On test, C's step 6** (the forced restart) also checks E: after it, the new task is healthy in **both** target groups. Dev showed this on 8 Dec (#440, step 5).
+
+**Rollback:**
+- **Quickest, with no Fedora restart:** redeploy the Storage API and the importer on their previous task definitions:
+  ```bash
+  aws ecs update-service --cluster dlip-pres-<env> --service dlip-pres-<env>-storage-api --task-definition <previous revision>
+  aws ecs update-service --cluster dlip-pres-<env> --service dlip-pres-<env>-storage-api-importer --task-definition <previous revision>
+  ```
+  - They then reach Fedora through `mx-private` again, which still has it.
+  - Leave the internal load balancer, the zone and Fedora's second target group in place: they're harmless unused.
+  - Do this with the importer idle, then revert `Fedora__Root` in preservation-ops, so the next plan doesn't undo it.
+- **Full rollback:** revert #94 in preservation-ops, then plan and apply services (**restarts Fedora**), then base.
+  - Base only after services: the services stack reads the internal load balancer's and the zone's outputs from base.
+  - A job saved mid-commit during the switch keeps the internal URL. Check `select id from import_jobs where active and commit_transaction is not null` first, as in step 3.
+
 ### Restarts and running imports
 
 - **Fedora** (C, any retirement, a rollback of C): any import in flight fails. Since #444, if the importer survives, the outcome check (#383, #459) records the truth. If Fedora dies mid-upload, it can leave an orphaned version: state 1 in [the wedged Archival Group runbook](./wedged-archival-group.md).
@@ -411,6 +489,8 @@ Use `deploy.yml`, or re-tag each image with the environment's name and force a n
 | C on test, then production | *(to agree)*, with the second person watching the alarms |
 | D: release and deploy to test, then production | *(to agree)* |
 | Record each environment's result on #441, #442, #448, #444, #459 and #460 | Whoever applied it |
+| E's base step and the database scan, per environment | *(to agree)* |
+| Record each environment's result on #440 | Whoever applied it |
 
 ## Running locally
 
