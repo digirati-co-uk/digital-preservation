@@ -1,0 +1,386 @@
+@page "/access-conditions"
+@using DigitalPreservation.Common.Model
+@using DigitalPreservation.Common.Model.AccessConditions
+@using DigitalPreservation.UI.Pages.Shared
+@model AccessConditionsModel
+@{
+    ViewData["Title"] = "Access conditions";
+    ViewData["section"] = "access-conditions";
+    var reference = Model.Reference;
+    var statements = reference?.Statements;
+    // The statements under their categories, with any that have none (or one the profile does not list) last.
+    var groups = statements == null
+        ? []
+        : statements.Categories
+            .Select(c => (c.Label, c.Description, Rows: reference!.StatementRows.Where(r => r.Category == c).ToList()))
+            .Append((Label: "Other", Description: (string?)null, Rows: reference!.StatementRows.Where(r => r.Category == null).ToList()))
+            .Where(g => g.Rows.Count > 0)
+            .ToList();
+}
+
+@*
+    The installation's access condition profile, for the people who choose access conditions
+    (issue #536). Every value on the page comes from AccessConditionsReference, which asks the
+    profile itself; the script (access-conditions-reference.js) only looks outcomes up.
+*@
+
+@functions {
+    // The colour of a derived value: its position among the values, which run from least to most
+    // restrictive. The style sheet turns the two numbers into a colour.
+    private static string StepStyle(DerivedCell cell) =>
+        cell.Step < 0 ? "" : $"--step: {cell.Step}; --last-step: {Math.Max(1, cell.Steps - 1)}";
+
+    private static string SchemeLabel(string scheme) => scheme switch
+    {
+        "emu-sprig" => "EMu SPRIG",
+        "emu-irn" => "EMu IRN",
+        _ => scheme
+    };
+}
+
+<div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+    <div>
+        <h1 class="h2 mb-1">@ViewData["Title"]</h1>
+        @if (reference != null)
+        {
+            <p class="text-secondary mb-0" id="accessConditionProfileVersion">
+                @(reference.Profile.Name ?? "Standard access conditions")@if (reference.Profile.Version != null)
+                {
+                    <text> · profile version <span class="font-monospace">@reference.Profile.Version</span></text>
+                }
+            </p>
+        }
+    </div>
+    @if (statements != null)
+    {
+        <div class="btn-toolbar mb-2 mb-md-0 gap-2 d-print-none">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="printAccessConditions">Print or save as PDF</button>
+            <a class="btn btn-sm btn-outline-secondary" asp-page="/AccessConditions" asp-page-handler="Csv" id="downloadAccessConditionsCsv">Download statements (CSV)</a>
+        </div>
+    }
+</div>
+
+@if (reference == null)
+{
+    <div class="alert alert-warning" role="alert">
+        The access condition profile could not be read from the Preservation API: @Model.Error
+    </div>
+}
+else if (statements == null)
+{
+    <p>
+        This installation uses the standard access conditions: one or more access restrictions and a
+        rights statement, each chosen in the Deposit page's metadata dialogue. Nothing is computed from them.
+    </p>
+    <h2 class="h4 mt-4">@reference.Profile.RestrictionAxis.Label</h2>
+    <table class="table table-sm w-auto" id="accessRestrictionsTable">
+        <thead>
+        <tr><th scope="col">Label</th><th scope="col">Written to METS as</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var restriction in reference.Restrictions)
+        {
+            <tr><td>@restriction.Label</td><td class="font-monospace">@restriction.Value</td></tr>
+        }
+        </tbody>
+    </table>
+    <h2 class="h4 mt-4">@reference.Profile.RightsAxis.Label</h2>
+    <table class="table table-sm w-auto" id="rightsStatementsTable">
+        <thead>
+        <tr><th scope="col">Label</th><th scope="col">Written to METS as</th></tr>
+        </thead>
+        <tbody>
+        @foreach (var rights in RightsStatement.RightsStatements.Concat(RightsStatement.CreativeCommons))
+        {
+            <tr><td>@rights.Label</td><td class="font-monospace">@rights.Value</td></tr>
+        }
+        </tbody>
+    </table>
+}
+else
+{
+    var restrictionLabel = reference.Profile.RestrictionAxis.Label;
+    var requiredStatementLabel = statements.Iiif?.RequiredStatementLabel ?? "Rights";
+
+    <p class="lead">
+        A person chooses two things for a file, folder or range: a <strong>@restrictionLabel</strong> and a
+        <strong>@statements.Label</strong>. Everything else on this page is worked out from those two
+        choices, and is written to the METS with them. This page shows how.
+    </p>
+
+    @* ---- Try it: the two choices and what they produce ---- *@
+    <section aria-labelledby="tryItHeading" class="mb-5">
+        <h2 class="h4" id="tryItHeading">Try it</h2>
+        <p class="d-print-none">Choose a level and a statement to see what the platform would record. Nothing is saved.</p>
+
+        <div class="ac-flow" id="accessConditionsExplorer">
+            <div class="ac-box ac-chosen">
+                <div class="ac-kind">Chosen</div>
+                <label class="ac-title" for="explorerRestriction">@restrictionLabel</label>
+                <select class="form-select" id="explorerRestriction">
+                    <!option value="">(nothing set)</!option>
+                    @foreach (var restriction in reference.Restrictions)
+                    {
+                        <!option value="@restriction.Value">@restriction.Label</!option>
+                    }
+                </select>
+            </div>
+            <div class="ac-box ac-chosen">
+                <div class="ac-kind">Chosen</div>
+                <label class="ac-title" for="explorerStatement">@statements.Label</label>
+                <select class="form-select" id="explorerStatement" aria-describedby="explorerStatementDescription">
+                    <!option value="">(nothing set)</!option>
+                    @foreach (var group in groups)
+                    {
+                        <optgroup label="@group.Label">
+                            @foreach (var statement in group.Rows.Select(row => row.Statement))
+                            {
+                                <!option value="@statement.Value">@statement.Label</!option>
+                            }
+                        </optgroup>
+                    }
+                </select>
+                <div class="form-text" id="explorerStatementDescription" aria-live="polite"></div>
+            </div>
+
+            <div class="ac-arrow" aria-hidden="true">↓</div>
+            <div class="ac-arrow" aria-hidden="true">↓</div>
+
+            <div class="ac-box ac-computed">
+                <div class="ac-kind">Computed</div>
+                @foreach (var derived in statements.Derived)
+                {
+                    <div class="ac-title">@derived.Label</div>
+                    <p class="ac-derived-value mb-1" data-derived-type="@derived.Type" aria-live="polite">-</p>
+                }
+                <div class="small text-secondary" id="explorerCategory" aria-live="polite"></div>
+            </div>
+            <div class="ac-box ac-computed">
+                <div class="ac-kind">Looked up from the statement</div>
+                <div class="ac-title">Rights statement</div>
+                <p class="mb-2" id="explorerRights" aria-live="polite">-</p>
+                <div class="ac-title">Public text <span class="fw-normal text-secondary">(shown with the item as "<span id="explorerRequiredStatementLabel">@requiredStatementLabel</span>")</span></div>
+                <p class="mb-0" id="explorerRequiredStatement" aria-live="polite">-</p>
+            </div>
+
+            <div class="ac-arrow ac-wide" aria-hidden="true">↓</div>
+
+            <div class="ac-box ac-mets ac-wide">
+                <div class="ac-kind">Written to the METS</div>
+                <pre class="mb-0" id="explorerMets" aria-live="polite"></pre>
+            </div>
+        </div>
+    </section>
+
+    @* ---- The matrices ---- *@
+    @foreach (var matrix in reference.Matrices)
+    {
+        var headingId = $"matrixHeading-{matrix.Derived.Type}";
+        <section aria-labelledby="@headingId" class="mb-5 ac-avoid-break">
+            <h2 class="h4" id="@headingId">How the @matrix.Derived.Label is worked out</h2>
+            <p>
+                Read across from the @restrictionLabel.ToLowerInvariant() and down from the category the
+                statement falls into. The values are worked out after inheritance: a file with its own
+                statement and a folder's level gets the cell for that pair.
+            </p>
+            <div class="table-responsive">
+                <table class="table table-bordered align-middle ac-matrix" data-derived-type="@matrix.Derived.Type">
+                    <thead>
+                    <tr>
+                        <th scope="col">@restrictionLabel</th>
+                        @foreach (var column in matrix.Columns)
+                        {
+                            <th scope="col" class="@(column.Fallback ? "ac-fallback" : null)" title="@column.Description">@column.Label</th>
+                        }
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var row in matrix.Rows)
+                    {
+                        <tr>
+                            <th scope="row" class="@(row.Fallback ? "ac-fallback" : null)">@row.Label</th>
+                            @for (var i = 0; i < row.Cells.Count; i++)
+                            {
+                                var cell = row.Cells[i];
+                                <td class="ac-cell @(cell.Step < 0 ? "ac-none" : null)" style="@StepStyle(cell)"
+                                    data-row="@row.Key" data-column="@matrix.Columns[i].Key">
+                                    @(cell.Label ?? "None")
+                                </td>
+                            }
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            <p class="small text-secondary">
+                The last two rows and columns are what happens when a value is missing or is not one this
+                profile lists. Content with nothing set at all, on it or above it, gets no @matrix.Derived.Label.ToLowerInvariant().
+            </p>
+        </section>
+    }
+
+    @* ---- The statements ---- *@
+    <section aria-labelledby="statementsHeading" class="mb-5">
+        <h2 class="h4" id="statementsHeading">The @statements.Values.Count statements</h2>
+        <p>
+            Each statement fixes its category, its rights statement and the public text together.
+            The key is what is written to the METS; it does not change once in use.
+        </p>
+        <div class="table-responsive">
+            <table class="table table-sm ac-statements" id="accessStatementsTable">
+                <thead>
+                <tr>
+                    <th scope="col">@statements.Label</th>
+                    <th scope="col">When to use it</th>
+                    @foreach (var derived in statements.Derived)
+                    {
+                        <th scope="col">@derived.Label</th>
+                    }
+                    <th scope="col">Rights statement</th>
+                    <th scope="col">Public text</th>
+                </tr>
+                </thead>
+                @foreach (var group in groups)
+                {
+                    <tbody>
+                    <tr class="table-light">
+                        <th scope="colgroup" colspan="@(4 + statements.Derived.Count)">
+                            @group.Label
+                            @if (group.Description != null)
+                            {
+                                <span class="fw-normal text-secondary small d-block">@group.Description</span>
+                            }
+                        </th>
+                    </tr>
+                    @foreach (var row in group.Rows)
+                    {
+                        <tr id="statement-@row.Statement.Value">
+                            <th scope="row" class="fw-normal">
+                                <span class="fw-semibold">@row.Statement.Label</span>
+                                <span class="font-monospace small d-block">@row.Statement.Value</span>
+                                @foreach (var scheme in reference.ExternalIdSchemes)
+                                {
+                                    var ids = AccessConditionsReference.JoinIds(row.Statement.ExternalIds, scheme);
+                                    if (ids != null)
+                                    {
+                                        <span class="small text-secondary d-block">@SchemeLabel(scheme): @ids</span>
+                                    }
+                                }
+                            </th>
+                            <td class="small">@row.Statement.Description</td>
+                            @for (var d = 0; d < statements.Derived.Count; d++)
+                            {
+                                <td class="small text-nowrap">
+                                    @foreach (var outcome in row.ByRestriction)
+                                    {
+                                        var cell = outcome.Cells[d];
+                                        <div>
+                                            <span class="text-secondary">@(outcome.Restriction.ShortLabel ?? outcome.Restriction.Label):</span>
+                                            <span class="ac-chip @(cell.Step < 0 ? "ac-none" : null)" style="@StepStyle(cell)">@(cell.ShortLabel ?? "None")</span>
+                                        </div>
+                                    }
+                                </td>
+                            }
+                            <td class="small ac-rights">
+                                @if (row.Rights != null)
+                                {
+                                    <a href="@row.Rights">@RightsStatement.GetShortLabel(row.Rights)</a>
+                                    <span class="font-monospace d-block text-break">@row.Rights</span>
+                                }
+                                else
+                                {
+                                    <text>None</text>
+                                }
+                            </td>
+                            <td class="small">@(row.Iiif?.RequiredStatement ?? "None")</td>
+                        </tr>
+                    }
+                    </tbody>
+                }
+            </table>
+        </div>
+    </section>
+
+    @* ---- The keys ---- *@
+    <section aria-labelledby="keysHeading" class="mb-5">
+        <h2 class="h4" id="keysHeading">What is written to the METS</h2>
+        <p>
+            Each value is one <code>mods:accessCondition</code> element, told apart by its <code>type</code>.
+            The keys below are what a METS file holds, so they stay fixed; labels and descriptions can be reworded freely.
+        </p>
+        <div class="row">
+            <div class="col-lg-6">
+                <h3 class="h6">@restrictionLabel <span class="fw-normal">· type <code>@AccessConditionProfile.ReservedTypes.RestrictionOnAccess</code> · chosen</span></h3>
+                <table class="table table-sm" id="restrictionKeysTable">
+                    <thead>
+                    <tr>
+                        <th scope="col">Key</th><th scope="col">Label</th>
+                        @foreach (var scheme in reference.ExternalIdSchemes)
+                        {
+                            <th scope="col">@SchemeLabel(scheme)</th>
+                        }
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var restriction in reference.Restrictions)
+                    {
+                        <tr>
+                            <td class="font-monospace">@restriction.Value</td>
+                            <td>@restriction.Label</td>
+                            @foreach (var scheme in reference.ExternalIdSchemes)
+                            {
+                                <td>@AccessConditionsReference.JoinIds(restriction.ExternalIds, scheme)</td>
+                            }
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+            @foreach (var derived in statements.Derived)
+            {
+                <div class="col-lg-6">
+                    <h3 class="h6">@derived.Label <span class="fw-normal">· type <code>@derived.Type</code> · computed on every save</span></h3>
+                    <table class="table table-sm" data-derived-keys="@derived.Type">
+                        <thead>
+                        <tr>
+                            <th scope="col">Key</th><th scope="col">Label</th>
+                            @foreach (var scheme in reference.ExternalIdSchemes)
+                            {
+                                <th scope="col">@SchemeLabel(scheme)</th>
+                            }
+                        </tr>
+                        </thead>
+                        <tbody>
+                        @foreach (var value in derived.Values)
+                        {
+                            <tr>
+                                <td class="font-monospace">@value.Value</td>
+                                <td>@value.Label</td>
+                                @foreach (var scheme in reference.ExternalIdSchemes)
+                                {
+                                    <td>@AccessConditionsReference.JoinIds(value.ExternalIds, scheme)</td>
+                                }
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <ul class="small">
+            <li><strong>@statements.Label</strong> · type <code>@statements.Type</code> · chosen. Its keys are in the statements table above.</li>
+            <li><strong>Rights statement</strong> · type <code>@AccessConditionProfile.ReservedTypes.UseAndReproduction</code> · written from the statement on every save, as a URI.</li>
+            <li>The category and the public text are not written to the METS. They are looked up from the statement's key in this profile.</li>
+        </ul>
+    </section>
+}
+
+@section Scripts {
+    @if (statements != null)
+    {
+        <script>
+            const accessConditionsExplorer = @Html.Raw(reference!.ExplorerJson());
+        </script>
+        <script src="~/js/access-conditions-reference.js" asp-append-version="true"></script>
+    }
+}

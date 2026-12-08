@@ -27,4 +27,9 @@
       <ProjectReference Include="..\DigitalPreservation.UI\DigitalPreservation.UI.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <!-- The Leeds profile as deployed, for the access conditions reference page's tests (issue #536). -->
+      <None Include="..\Preservation.API\AccessConditionProfiles\leeds.json" Link="AccessConditionProfiles\leeds.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
 </Project>

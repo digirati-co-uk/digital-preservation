@@ -1,0 +1,136 @@
+/* The access conditions reference page (issue #536). */
+
+/* The two choices, what is computed from them, and what reaches the METS, as a flow. */
+.ac-flow {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.25rem 1rem;
+    max-width: 62rem;
+}
+
+.ac-wide {
+    grid-column: 1 / -1;
+}
+
+.ac-box {
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    background: var(--bs-body-bg);
+}
+
+.ac-chosen {
+    border-color: #0a58ca;
+    border-width: 2px;
+}
+
+.ac-mets {
+    background: var(--bs-tertiary-bg);
+}
+
+.ac-mets pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+.ac-kind {
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--bs-secondary-color);
+}
+
+.ac-title {
+    font-weight: 600;
+    display: block;
+    margin-bottom: 0.25rem;
+}
+
+.ac-arrow {
+    text-align: center;
+    font-size: 1.25rem;
+    line-height: 1.25;
+    color: var(--bs-secondary-color);
+}
+
+/* A derived value's colour runs from green (first, least restrictive) to red (last), by its
+   position among the values. The curve leaves green early, so only the first values read as
+   open. Dark text on a light tint keeps well above 4.5:1. */
+.ac-cell,
+.ac-chip,
+.ac-derived-value {
+    --step: 0;
+    --last-step: 1;
+    background-color: hsl(calc(135 * pow(1 - var(--step) / var(--last-step), 1.6)) 65% 88%);
+    color: #212529;
+}
+
+.ac-derived-value {
+    display: inline-block;
+    font-size: 1.25rem;
+    font-weight: 600;
+    padding: 0.25rem 0.75rem;
+    border-radius: 0.375rem;
+}
+
+.ac-chip {
+    display: inline-block;
+    padding: 0 0.4rem;
+    border-radius: 0.25rem;
+}
+
+.ac-none {
+    background-color: var(--bs-secondary-bg);
+    color: var(--bs-body-color);
+}
+
+.ac-matrix th,
+.ac-matrix td {
+    text-align: center;
+}
+
+.ac-matrix th[scope="row"] {
+    text-align: left;
+}
+
+.ac-fallback {
+    font-weight: 400;
+    font-style: italic;
+}
+
+/* The cell for the pair chosen in "Try it". Marked by outline as well as weight, not colour alone. */
+.ac-current {
+    outline: 3px solid #0a58ca;
+    outline-offset: -3px;
+    font-weight: 700;
+}
+
+.ac-statements td,
+.ac-statements th {
+    vertical-align: top;
+}
+
+/* Room for a rights statement URI without breaking it across four lines. */
+.ac-statements .ac-rights {
+    min-width: 15rem;
+}
+
+@media print {
+    .ac-flow {
+        max-width: none;
+    }
+
+    .ac-avoid-break,
+    .ac-statements tr {
+        break-inside: avoid;
+    }
+
+    /* Print the tints: they carry the tier at a glance. */
+    .ac-cell,
+    .ac-chip,
+    .ac-derived-value {
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+}
