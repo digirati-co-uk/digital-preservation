@@ -587,7 +587,7 @@ Everything in F that exists only so we can go back to 6.5.1 is removed afterward
 - Brian, Frank and Tom agree 6.5.1 is finished with.
 
 Then, and only then:
-- **code:** the 6.5.1 contract suites and fixture go, and `JsonLdX.ParseFedoraJsonLd` is either replaced by models that read 7.0.0's own JSON-LD, or kept with its reason written down;
+- **code:** the 6.5.1 contract suites and their container fixture go. **`JsonLdX.ParseFedoraJsonLd` stays,** with its 6.5.1-shaped unit tests: the same RDF can be compacted differently by any later Fedora release, so the client keeps reading every shape it has seen;
 - **ops:** the pre-upgrade database snapshots and the 6.5.1 task definitions are deleted;
 - **docs:** this rollout plan is replaced by a short record of what was done, and ADR 001 records D5 as carried out.
 
