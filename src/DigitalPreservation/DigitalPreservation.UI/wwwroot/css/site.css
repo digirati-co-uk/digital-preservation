@@ -395,3 +395,17 @@ tr.where-both td {
 .mods-launcher:focus-visible {
     text-decoration: underline;
 }
+
+/* Printing a page (the access conditions reference, issue #536, offers "Print or save as PDF"):
+   leave out the top bar and side menu and give the content the full width. */
+@media print {
+    header.navbar,
+    .sidebar {
+        display: none !important;
+    }
+
+    main#main {
+        width: 100%;
+        margin: 0;
+    }
+}
