@@ -133,9 +133,9 @@ else
                     @foreach (var group in groups)
                     {
                         <optgroup label="@group.Label">
-                            @foreach (var row in group.Rows)
+                            @foreach (var statement in group.Rows.Select(row => row.Statement))
                             {
-                                <!option value="@row.Statement.Value">@row.Statement.Label</!option>
+                                <!option value="@statement.Value">@statement.Label</!option>
                             }
                         </optgroup>
                     }
