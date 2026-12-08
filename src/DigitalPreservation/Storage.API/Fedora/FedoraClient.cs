@@ -898,7 +898,8 @@ internal class FedoraClient(
         // This is the only place that needs to check for @graph so can remain here
         var stream = await response.Content.ReadAsStreamAsync();
         
-        using var jDoc = await JsonDocument.ParseAsync(stream); // jDoc is a Fedora JSON response
+        // Fedora 7's prefixed JSON-LD is read as 6.5.1's (#452)
+        using var jDoc = await JsonLdX.ParseFedoraJsonLdAsync(stream); // jDoc is a Fedora JSON response
         
         JsonElement[]? containerAndContained = null;
         if (jDoc.RootElement.TryGetProperty("@graph", out JsonElement graph))
@@ -916,9 +917,15 @@ internal class FedoraClient(
         {
             throw new InvalidOperationException("Could not parse Container response");
         }
-        if (containerAndContained[0].GetProperty("@id").GetString() != uri.AbsoluteUri)
+        // Fedora 6.5.1 puts the asked-for resource first in @graph; 7.0.0 doesn't promise an order (#452).
+        var askedFor = Array.FindIndex(containerAndContained, x => x.GetProperty("@id").GetString() == uri.AbsoluteUri);
+        if (askedFor < 0)
         {
-            throw new InvalidOperationException("First resource in @graph should be the asked-for URI");
+            throw new InvalidOperationException("The asked-for URI is not in the @graph");
+        }
+        if (askedFor > 0)
+        {
+            (containerAndContained[0], containerAndContained[askedFor]) = (containerAndContained[askedFor], containerAndContained[0]);
         }
 
         var jsonElement = containerAndContained[0];
@@ -1082,7 +1089,7 @@ internal class FedoraClient(
         // works for SINGLE resources, not contained responses that send back a @graph
         
         var stream = await response.Content.ReadAsStreamAsync();
-        using var jDoc = await JsonDocument.ParseAsync(stream); // jDoc is a Fedora JSON response
+        using var jDoc = await JsonLdX.ParseFedoraJsonLdAsync(stream); // jDoc is a Fedora JSON response, read as 6.5.1's (#452)
         var titles = GetMultipleDcTitles(jDoc.RootElement);
         var fedoraResponse = jDoc.Deserialize<T>();
         if (fedoraResponse != null)
@@ -1153,7 +1160,7 @@ internal class FedoraClient(
         
         var content = await response.Content.ReadAsStringAsync();
 
-        using var jDoc = JsonDocument.Parse(content);
+        using var jDoc = JsonLdX.ParseFedoraJsonLd(content); // read as 6.5.1's (#452)
         var versionIds = GetIdsFromContainsProperty(jDoc.RootElement);
         // We could go and request each of these.
         // But... the Fedora API gives the created and lastModified date of the original, not the version, when you ask for a versioned response.

@@ -198,5 +198,4 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
 public class FedoraClientContract651Tests(Fedora651Fixture fedora) : FedoraClientContractTests(fedora);
 
 [Collection(Fedora700Collection.Name)]
-[Trait("Category", "Manual")] // See Fedora700Collection
 public class FedoraClientContract700Tests(Fedora700Fixture fedora) : FedoraClientContractTests(fedora);

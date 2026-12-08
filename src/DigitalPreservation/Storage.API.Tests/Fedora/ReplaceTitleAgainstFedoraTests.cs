@@ -130,5 +130,4 @@ public abstract partial class ReplaceTitleAgainstFedoraTests(FedoraFixture fedor
 public class ReplaceTitleAgainstFedora651Tests(Fedora651Fixture fedora) : ReplaceTitleAgainstFedoraTests(fedora);
 
 [Collection(Fedora700Collection.Name)]
-[Trait("Category", "Manual")] // See Fedora700Collection
 public class ReplaceTitleAgainstFedora700Tests(Fedora700Fixture fedora) : ReplaceTitleAgainstFedoraTests(fedora);
