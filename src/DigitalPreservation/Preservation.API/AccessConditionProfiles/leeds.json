@@ -1,6 +1,6 @@
 {
   "name": "Leeds University Library",
-  "version": "2026-12-02-draft",
+  "version": "2026-12-08-draft",
   "restrictionAxis": {
     "label": "Protected Access Level",
     "values": [
@@ -56,7 +56,7 @@
         "shortLabel": "InC low risk",
         "category": "low-risk",
         "iiif": "in-copyright-online",
-        "description": "This statement should be used for material where our copyright risk assessment has determined that it is very low risk and no due diligence is required. This may include unpublished material subject to the 2039 rule, material where we do not know the end copyright date and low risk published material. [Ask Jodie if ok to include 2039 material if we aren't doing this level of due diligence]",
+        "description": "This statement should be used for material where our copyright risk assessment has determined that it is very low risk and no due diligence is required. This may include unpublished material subject to the 2039 rule, material where we do not know the end copyright date and low risk published material.",
         "externalIds": {
           "emu-sprig": [
             "SPRIG-4020"
@@ -88,7 +88,7 @@
         "shortLabel": "InC low risk, orphan 2039",
         "category": "low-risk",
         "iiif": "orphan-2039-online",
-        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made [Ask Jodie if we need to link to takedown?]",
+        "description": "To be applied to unpublished material (archives) where some due diligence efforts have been made.",
         "externalIds": {
           "emu-sprig": [
             "SPRIG-4022"
@@ -147,6 +147,22 @@
         }
       },
       {
+        "value": "inc-high-risk-no-copying",
+        "label": "In Copyright: Assessed - HIGH RISK (no copying allowed)",
+        "shortLabel": "InC high risk, no copying",
+        "category": "high-risk",
+        "iiif": "no-copying",
+        "description": "This statement should be used for material where the copyright holder or donor has prohibited us from providing copies. Should be supplemented with additional rights statement specifying the conditions from the copyright holder or donor (this could be an internal or public rights record).",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4017"
+          ],
+          "emu-irn": [
+            "5834"
+          ]
+        }
+      },
+      {
         "value": "inc-high-risk-orphan",
         "label": "In Copyright: Assessed - HIGH RISK (orphan work)",
         "shortLabel": "InC high risk, orphan",
@@ -195,18 +211,33 @@
         }
       },
       {
-        "value": "inc-contractual",
-        "label": "In Copyright (contractual restrictions apply) - HIGH RISK",
-        "shortLabel": "InC contractual",
+        "value": "inc-high-risk-estate",
+        "label": "In Copyright: Assessed - HIGH RISK (estate conditions)",
+        "shortLabel": "InC high risk, estate",
         "category": "high-risk",
-        "iiif": "contractual",
-        "description": "Ask Jodie if we can have a generic licensing statement to cover scenarios such as Adam Matthew arrangement",
+        "iiif": "estate-conditions",
+        "description": "This is to be used where a copyright holder has specified certain limitations on the copying or use of material. Exact details should be captured in a separate, supplementary (copyright-internal) record. This is separate to the no copying allowed statement.",
         "externalIds": {
           "emu-sprig": [
             "SPRIG-4029"
           ],
           "emu-irn": [
             "5846"
+          ]
+        }
+      },
+      {
+        "value": "inc-contractual",
+        "label": "In Copyright (contractual restrictions apply) - HIGH RISK",
+        "shortLabel": "InC contractual",
+        "category": "high-risk",
+        "iiif": "contractual",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-4030"
+          ],
+          "emu-irn": [
+            "5847"
           ]
         }
       },
@@ -232,7 +263,7 @@
         "shortLabel": "InC holder, preservation only",
         "category": "high-risk",
         "iiif": "preservation-only",
-        "description": "This is to be used in the last instance where a high risk work with restrictions on copying is digitised on preservation grounds to provide a surrogate for access and reduce risk to handling the physical item. This can only apply to donated material and not material held on deposit (as per copyright exception).",
+        "description": "This is to be used in the last instance where a high risk work with restrictions on copying is digitised on preservation grounds to provide a surrogate for access and reduce risk to handling the physical item. This can only apply to donated material and not material held on deposit (as per copyright exception). Can be used as a supplement to other copyright risk markup.",
         "externalIds": {
           "emu-sprig": [
             "SPRIG-4028"
@@ -304,19 +335,29 @@
           "requiredStatement": "This material is in copyright. Copies may be supplied by the University of Leeds Libraries for research, private study, or other purposes permitted by copyright legislation, provided no other access restrictions apply. Researchers are responsible for obtaining permission from the copyright holder before reproducing the material for any other purpose."
         },
         {
+          "id": "no-copying",
+          "rights": "http://rightsstatements.org/vocab/InC/1.0/",
+          "requiredStatement": "This material is in copyright and University of Leeds Libraries does not have permission from the copyright holder to supply copies."
+        },
+        {
           "id": "orphan-copies",
           "rights": "http://rightsstatements.org/vocab/InC-RUU/1.0/",
-          "requiredStatement": "We believe this material is still protected by copyright, but we have been unable to identify or locate the copyright owner despite reasonable efforts. Copies may be supplied by the University of Leeds Libraries for research, private study, or other purposes permitted by copyright legislation, provided no other access restrictions apply. [ due diligence Researchers are responsible for obtaining permission before reproducing the material for any other purpose]."
+          "requiredStatement": "We believe this material is still protected by copyright, but we have been unable to identify or locate the copyright owner despite reasonable efforts. Copies may be supplied by the University of Leeds Libraries for research, private study, or other purposes permitted by copyright legislation, provided no other access restrictions apply. Researchers are responsible for obtaining permission before reproducing the material for any other purpose."
         },
         {
           "id": "orphan-2039-copies",
           "rights": "http://rightsstatements.org/vocab/InC-RUU/1.0/",
-          "requiredStatement": "We believe this material is still protected by copyright until 2039 under UK copyright law. We have been unable to identify or locate the copyright owner despite reasonable efforts. Copies may be supplied by the University of Leeds Libraries for research, private study, or other purposes permitted by copyright legislation, provided no other access restrictions apply. [ due diligence Researchers are responsible for obtaining permission before reproducing the material for any other purpose]."
+          "requiredStatement": "We believe this material is still protected by copyright until 2039 under UK copyright law. We have been unable to identify or locate the copyright owner despite reasonable efforts. Copies may be supplied by the University of Leeds Libraries for research, private study, or other purposes permitted by copyright legislation, provided no other access restrictions apply. Researchers are responsible for obtaining permission before reproducing the material for any other purpose."
         },
         {
           "id": "uol-contact",
           "rights": "http://rightsstatements.org/vocab/InC/1.0/",
           "requiredStatement": "Copyright is owned by or has been assigned to the University of Leeds. Please contact us before reusing this material. We can advise on any permissions or restrictions that apply."
+        },
+        {
+          "id": "estate-conditions",
+          "rights": "http://rightsstatements.org/vocab/InC/1.0/",
+          "requiredStatement": "[PLACEHOLDER - Leeds to supply the statement text]"
         },
         {
           "id": "contractual",
@@ -331,7 +372,7 @@
         {
           "id": "preservation-only",
           "rights": "http://rightsstatements.org/vocab/InC/1.0/",
-          "requiredStatement": "[PLACEHOLDER - Leeds to supply the statement text]"
+          "requiredStatement": "Copied for preservation purposes only."
         }
       ]
     },
@@ -424,7 +465,7 @@
             "high-risk": "2",
             "unassessed": "2",
             "__none__": "2",
-            "*": "3"
+            "*": "2"
           },
           "PA2": {
             "*": "3"
