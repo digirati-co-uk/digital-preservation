@@ -244,7 +244,7 @@ This is the plan for taking steps 1 to 3 of #439 from dev to test and production
 
 ### What changes, and where it is now
 
-Status as of 2 December 2026:
+Status as of 2 December 2026 (row E: 8 December 2026):
 
 | Change | What it does | Restarts | Dev | Test | Production |
 |---|---|---|---|---|---|
@@ -277,7 +277,7 @@ Status as of 2 December 2026:
 - B first, so its alarms watch C's Fedora restart.
 - C and D are independent: D's code works against the old and the new Fedora settings.
 
-**E needs C's window.** On ops `main`, `module.fedora` includes #94's second load balancer, so C's `-target=module.fedora` plan can't run until E's base step is applied, and it then makes E's Fedora change too. Do them together: apply E's base before the window, then apply C and E's services in one window, with one Fedora restart. #440 asks for this ("ideally in the same window as #441"). **Gate:** D3 confirmed by Frank.
+**E needs C's window.** On ops `main`, `module.fedora` includes #94's second load balancer, so C's `-target=module.fedora` plan can't run until E's base step is applied, and it then makes E's Fedora change too. Do them together: apply E's base before the window, then apply C and E's services in one window, with one Fedora restart. #440 asks for this ("ideally in the same window as #441"). **Gate:** D3, decided on 8 December 2026 (#440, recorded in ADR 001 by digital-preservation-docs#101).
 
 **Across environments:** dev (done), then test, then production. Move on only when:
 
@@ -406,14 +406,16 @@ What it adds, per environment:
 
 Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's step 7.
 
-1. **Base, any time before the window (restarts nothing).** From `infrastructure/<env>/base`:
+1. **Base, any time before the window (restarts nothing).** From `infrastructure/<env>/base`, apply the logging bucket's policy **on its own first**, so it has taken effect before the load balancer turns on access logging. Then apply the rest:
    ```bash
+   terraform plan -target=aws_s3_bucket_policy.allow_lb_logging -out=policy.tfplan
+   terraform apply policy.tfplan
    terraform plan -target=aws_route53_zone.internal -target=module.multiplexor_internal \
      -target=aws_s3_bucket_policy.allow_lb_logging -target=aws_s3_bucket_lifecycle_configuration.logging -out=base.tfplan
    terraform apply base.tfplan
    ```
-   - **Expect:** 5 to add, 2 to change (the logging bucket's policy and lifecycle), nothing destroyed.
-   - **If it fails with** `InvalidConfigurationRequest: Access Denied for bucket: dlip-pres-logging`, plan and apply again. It happened on dev: the load balancer turned on access logging before the new bucket policy had taken effect, and Terraform then replaced the load balancer, which is harmless while nothing uses it.
+   - **Expect:** first 1 to change (the policy), then 5 to add and 1 to change (the lifecycle), nothing destroyed.
+   - **Why the policy goes first:** on dev, applied together, the load balancer turned on access logging before the new bucket policy had taken effect and failed with `InvalidConfigurationRequest: Access Denied for bucket: dlip-pres-logging`. A second plan and apply recovered, replacing the still-unused load balancer. **If it happens anyway,** plan and apply again.
    - **Check:** `aws elbv2 describe-load-balancers --names <name>` (`test-mx-internal` or `prod-mx-internal`; dev's is `dlip-pres-mx-internal`) shows `internal` and `active`. The load balancer's attributes show `access_logs.s3.prefix = mx-internal` and an idle timeout of 4000.
 2. **The database scan, before the window.** Run the scan from #440 on that environment's Storage API and Preservation API databases.
    - **Expect:** no Fedora host or `fcrepo` path, except in `import_jobs.commit_transaction`.
@@ -422,7 +424,11 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
    ```sql
    select id from import_jobs where active and commit_transaction is not null;
    ```
-   **Expect no rows.** A job saved mid-commit keeps the old Fedora host for its reconciler check, until digital-preservation#540 is deployed.
+   **Expect no rows.** Before digital-preservation#540, the commit reconciler asks about a stored transaction on the host it was recorded with, so a job saved mid-commit would keep the old Fedora host.
+   - #540 is merged (8 December 2026), so **any release from `main` after that carries it, including release D.**
+   - **If D has reached this environment before E,** the reconciler uses the current Fedora root, and this check is a precaution.
+   - **If not,** which is the order above (C, with E, before D), **the check is essential.**
+   - Run it either way.
 4. **Services, with C.** From `infrastructure/<env>/services`, plan C and E together, with `-target`:
    ```bash
    terraform plan -out=services.tfplan \
@@ -440,7 +446,7 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
      - the two security groups and three rules;
      - the Storage API and importer task definitions replaced, with **only `Fedora__Root`** changed;
      - their services updated with the new task definition and security group.
-   - **Anything else in the untargeted plan** is something else on ops `main` that this environment hasn't had yet. Apply it only if you know what it is. On dev, that was #512's `storage_api_abort_multipart` policy.
+   - **Also run an untargeted `terraform plan`** (without `-out`, and not applied), to see what else ops `main` would bring. Anything in it beyond the targets above is something this environment hasn't had yet. Add its target only if you know what it is. On dev, that was #512's `storage_api_abort_multipart` policy. Ignore the launch template change (see Before any window).
    - **Note for rollback:** the Storage API's and importer's current task definition revisions.
 5. `terraform apply services.tfplan`. **Fedora, the Storage API and the importer restart.** On dev, Fedora was down for about 2 minutes.
 6. **Check:**
@@ -468,7 +474,7 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
   - Do this with the importer idle, then revert `Fedora__Root` in preservation-ops, so the next plan doesn't undo it.
 - **Full rollback:** revert #94 in preservation-ops, then plan and apply services (**restarts Fedora**), then base.
   - Base only after services: the services stack reads the internal load balancer's and the zone's outputs from base.
-  - A job saved mid-commit during the switch keeps the internal URL. Check `select id from import_jobs where active and commit_transaction is not null` first, as in step 3.
+  - A job saved mid-commit during the switch keeps the internal URL. Without #540 (see step 3), the reconciler would use it as stored, so check `select id from import_jobs where active and commit_transaction is not null` first, as in step 3.
 
 ### Restarts and running imports
 
