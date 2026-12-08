@@ -22,11 +22,15 @@ namespace Storage.API.Features.Import;
 /// Assumes one Fedora (preservation-ops #441): a transaction URI recorded by one importer is asked
 /// about here, and only the Fedora that issued it knows it. With more than one Fedora behind the load
 /// balancer, a GET could land on another, answer 404, and be read as "finished".
+///
+/// The transaction is asked about on the current Fedora root, not the host recorded with it (#440):
+/// see <see cref="CurrentTransactionUri"/>.
 /// </summary>
 public class ImportJobCommitReconciler(
     IImportJobResultStore importJobResultStore,
     IFedoraClient fedoraClient,
     IOptions<ImportJobOptions> importJobOptions,
+    IOptions<FedoraOptions> fedoraOptions,
     ILogger<ImportJobCommitReconciler> logger,
     Func<TimeSpan, CancellationToken, Task>? delayOverride = null)
 {
@@ -61,6 +65,27 @@ public class ImportJobCommitReconciler(
         return Result.Ok(reconciled);
     }
 
+    /// <summary>
+    /// The URI to ask about a recorded transaction on, today. <see cref="IImportJobResultStore.RecordCommitStarted"/>
+    /// stores the transaction's absolute URI, with whatever Fedora host was current when the commit
+    /// started. If Fedora:Root has changed since, as when the Storage API moved to an internal load
+    /// balancer (#440), the old host may no longer reach Fedora. Fedora identifies a transaction by
+    /// its id alone, so the URI is rebuilt on the current root. A URI that isn't a Fedora transaction
+    /// URI is returned as it is.
+    /// </summary>
+    internal static Uri CurrentTransactionUri(Uri recorded, Uri fedoraRoot)
+    {
+        const string marker = "/fcr:tx/";
+        var path = recorded.AbsolutePath;
+        var at = path.LastIndexOf(marker, StringComparison.Ordinal);
+        if (at < 0 || at + marker.Length == path.Length)
+        {
+            return recorded;
+        }
+        var root = fedoraRoot.AbsoluteUri.EndsWith('/') ? fedoraRoot : new Uri(fedoraRoot.AbsoluteUri + "/");
+        return new Uri(root, "./fcr:tx/" + path[(at + marker.Length)..]);
+    }
+
     private async Task<bool> Reconcile(StaleCommittingJob job, CancellationToken cancellationToken)
     {
         var result = job.ImportJobResult;
@@ -81,7 +106,7 @@ public class ImportJobCommitReconciler(
         try
         {
             var status = await fedoraClient.GetTransactionHttpStatus(
-                new Transaction { Location = job.CommitTransaction }, callTimeout.Token);
+                new Transaction { Location = CurrentTransactionUri(job.CommitTransaction, fedoraOptions.Value.Root) }, callTimeout.Token);
             finished = FedoraTransactionMonitor.IsTransactionFinished(status);
             if (!finished && logger.IsEnabled(LogLevel.Information))
             {

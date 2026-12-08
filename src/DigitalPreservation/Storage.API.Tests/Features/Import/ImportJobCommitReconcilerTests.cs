@@ -21,6 +21,7 @@ public class ImportJobCommitReconcilerTests
 {
     private const string ArchivalGroupPath = "cc/thing";
     private static readonly Uri ArchivalGroupUri = new("https://storage.test/repository/" + ArchivalGroupPath);
+    private static readonly Uri FedoraRoot = new("https://fedora.test/fcrepo/rest/");
     private static readonly Uri TxLocation = new("https://fedora.test/fcrepo/rest/fcr:tx/abc");
 
     private readonly IImportJobResultStore store = A.Fake<IImportJobResultStore>();
@@ -38,15 +39,20 @@ public class ImportJobCommitReconcilerTests
             });
     }
 
-    private ImportJobCommitReconciler CreateReconciler(int giveUpMinutes = 12 * 60, int transactionCheckSeconds = 60) => new(
+    private ImportJobCommitReconciler CreateReconciler(int giveUpMinutes = 12 * 60, int transactionCheckSeconds = 60, Uri? fedoraRoot = null) => new(
         store, fedoraClient, Options.Create(new ImportJobOptions
         {
             CommitReconcileGiveUpMinutes = giveUpMinutes,
             CommitReconcileTransactionCheckSeconds = transactionCheckSeconds
         }),
+        Options.Create(new FedoraOptions
+        {
+            Root = fedoraRoot ?? FedoraRoot, AdminUser = "", AdminPassword = "", Bucket = "", OcflS3Prefix = ""
+        }),
         NullLogger<ImportJobCommitReconciler>.Instance, (_, _) => Task.CompletedTask);
 
-    private void GivenAStaleCommittingJob(bool isUpdate = true, DateTime? commitStarted = null, Action<ImportJobResult>? changes = null)
+    private void GivenAStaleCommittingJob(bool isUpdate = true, DateTime? commitStarted = null, Action<ImportJobResult>? changes = null,
+        Uri? commitTransaction = null)
     {
         var result = new ImportJobResult
         {
@@ -59,7 +65,7 @@ public class ImportJobCommitReconcilerTests
         changes?.Invoke(result);
         var job = new StaleCommittingJob("job-1",
             new ImportJob { ArchivalGroup = ArchivalGroupUri, IsUpdate = isUpdate },
-            result, commitStarted ?? DateTime.UtcNow.AddMinutes(-15), TxLocation);
+            result, commitStarted ?? DateTime.UtcNow.AddMinutes(-15), commitTransaction ?? TxLocation);
         A.CallTo(() => store.GetStaleCommittingJobs(A<CancellationToken>._)).Returns(Result.OkNotNull(new List<StaleCommittingJob> { job }));
     }
 
@@ -340,5 +346,38 @@ public class ImportJobCommitReconcilerTests
         saved.Errors!.Last().Message.Should().Contain("did not happen")
             .And.Contain("wedged-archival-group.md, state 2")
             .And.NotContain("state 1");
+    }
+
+    /// <summary>
+    /// #440: a commit recorded while the Storage API reached Fedora on its public name is asked about
+    /// on the internal name the importer now uses, which is the only one sure to reach Fedora.
+    /// </summary>
+    [Fact]
+    public async Task A_Transaction_Recorded_On_An_Old_Fedora_Host_Is_Asked_About_On_The_Current_Root()
+    {
+        var internalRoot = new Uri("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/");
+        GivenAStaleCommittingJob(commitTransaction: new Uri("https://fedora-dev.dlip.digirati.io/fcrepo/rest/fcr:tx/2ce783fc-389d"));
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(
+                A<Transaction>.That.Matches(t => t.Location == new Uri("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/2ce783fc-389d")),
+                A<CancellationToken>._))
+            .Returns(HttpStatusCode.NotFound);
+        GivenS3Shows("v2");
+
+        await CreateReconciler(fedoraRoot: internalRoot).ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Status.Should().Be(ImportJobStates.Completed);
+        saved.NewVersion.Should().Be("v2");
+    }
+
+    [Theory]
+    [InlineData("https://fedora-dev.dlip.digirati.io/fcrepo/rest/fcr:tx/abc", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc")]
+    [InlineData("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc")]
+    [InlineData("https://fedora.test/fcrepo/rest/fcr:tx/abc", "http://fedora.internal/fcrepo/rest", "http://fedora.internal/fcrepo/rest/fcr:tx/abc")]
+    [InlineData("https://fedora.test/fcrepo/rest/some/resource", "http://fedora.internal/fcrepo/rest/", "https://fedora.test/fcrepo/rest/some/resource")]
+    [InlineData("https://fedora.test/fcrepo/rest/fcr:tx/", "http://fedora.internal/fcrepo/rest/", "https://fedora.test/fcrepo/rest/fcr:tx/")]
+    public void CurrentTransactionUri_Rebuilds_A_Transaction_On_The_Current_Root(string recorded, string root, string expected)
+    {
+        ImportJobCommitReconciler.CurrentTransactionUri(new Uri(recorded), new Uri(root))
+            .Should().Be(new Uri(expected));
     }
 }
