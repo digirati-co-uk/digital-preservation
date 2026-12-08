@@ -578,6 +578,21 @@ It answers three questions. Until it has, there is no rollback.
 | **Test** | G3 to G8 are recorded on #452. This section has no *(rehearsal to fill in)* left, and is agreed by Brian, Frank and Tom. Test runs a release that includes #545, on 6.5.1, and has for a week |
 | **Production** | Test has run 7.0.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545, on 6.5.1, and has for a week. The window, and who decides to stay or roll back, are agreed with Leeds |
 
+#### When 7.0.0 is established
+
+Everything in F that exists only so we can go back to 6.5.1 is removed afterwards, and not before. That work is digital-preservation#547. It starts when all of these are recorded on #452:
+
+- production has passed the point of no return above;
+- production has run 7.0.0 for **four weeks**, with e2e green on test and no rollback under discussion;
+- Brian, Frank and Tom agree 6.5.1 is finished with.
+
+Then, and only then:
+- **code:** the 6.5.1 contract suites and fixture go, and `JsonLdX.ParseFedoraJsonLd` is either replaced by models that read 7.0.0's own JSON-LD, or kept with its reason written down;
+- **ops:** the pre-upgrade database snapshots and the 6.5.1 task definitions are deleted;
+- **docs:** this rollout plan is replaced by a short record of what was done, and ADR 001 records D5 as carried out.
+
+Turning on `fcrepo.metrics.enabled` is separate from all of this: any time after the upgrade has settled, as its own change.
+
 ### Restarts and running imports
 
 - **Fedora** (C, any retirement, a rollback of C): any import in flight fails. Since #444, if the importer survives, the outcome check (#383, #459) records the truth. If Fedora dies mid-upload, it can leave an orphaned version: state 1 in [the wedged Archival Group runbook](./wedged-archival-group.md).
@@ -602,6 +617,7 @@ It answers three questions. Until it has, there is no rollback.
 | F: the gates and the rollback rehearsal on dev, and filling in section F | *(to agree)* |
 | F: decide to stay on 7.0.0 or roll back, in each window | *(to agree, with Leeds for production)* |
 | Record each gate and each environment's result on #452 | Whoever ran it |
+| Record that 7.0.0 is established, then the tidy-up | Brian, Frank and Tom agree; *(to agree who does it)* |
 
 ## Running locally
 
