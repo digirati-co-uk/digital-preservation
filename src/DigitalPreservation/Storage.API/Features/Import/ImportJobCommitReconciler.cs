@@ -90,6 +90,9 @@ public class ImportJobCommitReconciler(
     {
         var result = job.ImportJobResult;
         var archivalGroupPath = job.ImportJob.ArchivalGroup.GetPathUnderRoot()!;
+        // The URI actually asked, on today's Fedora root (#440). The logs and the give-up message use
+        // it too, so they name the host that was tried, not the one recorded when the commit started.
+        var transaction = CurrentTransactionUri(job.CommitTransaction, fedoraOptions.Value.Root);
 
         // Wait for Fedora to finish the transaction: a GET answers 404 or 410 once the commit is over
         // (404 is usual: Fedora removes a finished transaction soon after its expiry). Anything else -
@@ -106,12 +109,12 @@ public class ImportJobCommitReconciler(
         try
         {
             var status = await fedoraClient.GetTransactionHttpStatus(
-                new Transaction { Location = CurrentTransactionUri(job.CommitTransaction, fedoraOptions.Value.Root) }, callTimeout.Token);
+                new Transaction { Location = transaction }, callTimeout.Token);
             finished = FedoraTransactionMonitor.IsTransactionFinished(status);
             if (!finished && logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation("Import job {JobId}: transaction {Transaction} still answers {Status}; will check again next sweep",
-                    job.Id, job.CommitTransaction, (int)status);
+                    job.Id, transaction, (int)status);
             }
         }
         catch (OperationCanceledException e) when (!cancellationToken.IsCancellationRequested)
@@ -119,14 +122,14 @@ public class ImportJobCommitReconciler(
             if (logger.IsEnabled(LogLevel.Information))
             {
                 logger.LogInformation(e, "Import job {JobId}: transaction {Transaction} didn't answer within {Timeout}, so it is still committing; will check again next sweep",
-                    job.Id, job.CommitTransaction, TransactionCheckTimeout);
+                    job.Id, transaction, TransactionCheckTimeout);
             }
             finished = false;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             logger.LogWarning(e, "Import job {JobId}: couldn't ask Fedora about transaction {Transaction}; will check again next sweep",
-                job.Id, job.CommitTransaction);
+                job.Id, transaction);
             finished = false;
         }
 
@@ -138,7 +141,7 @@ public class ImportJobCommitReconciler(
             }
             return await Save(job, Failed(result,
                 $"The importer stopped during the commit (started {job.CommitStarted:O}), and Fedora still hadn't finished " +
-                $"transaction {job.CommitTransaction} after {GiveUpAfter}. The outcome could not be confirmed. " +
+                $"transaction {transaction} after {GiveUpAfter}. The outcome could not be confirmed. " +
                 CommitOutcomeVerifier.RunbookPointer), cancellationToken);
         }
 

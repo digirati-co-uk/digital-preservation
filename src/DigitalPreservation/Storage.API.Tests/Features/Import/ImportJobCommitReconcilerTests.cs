@@ -369,6 +369,26 @@ public class ImportJobCommitReconcilerTests
         saved.NewVersion.Should().Be("v2");
     }
 
+    /// <summary>
+    /// The give-up message names the transaction URI that was asked, on the current root, not the
+    /// recorded one with the old host (#540 review).
+    /// </summary>
+    [Fact]
+    public async Task The_Give_Up_Message_Names_The_Transaction_On_The_Current_Root()
+    {
+        var internalRoot = new Uri("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/");
+        GivenAStaleCommittingJob(commitStarted: DateTime.UtcNow.AddHours(-3),
+            commitTransaction: new Uri("https://fedora-dev.dlip.digirati.io/fcrepo/rest/fcr:tx/2ce783fc-389d"));
+        A.CallTo(() => fedoraClient.GetTransactionHttpStatus(A<Transaction>._, A<CancellationToken>._))
+            .Returns(HttpStatusCode.NoContent);
+
+        await CreateReconciler(giveUpMinutes: 120, fedoraRoot: internalRoot).ReconcileStaleCommits(CancellationToken.None);
+
+        saved!.Errors!.Last().Message.Should()
+            .Contain("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/2ce783fc-389d")
+            .And.NotContain("https://fedora-dev.dlip.digirati.io");
+    }
+
     [Theory]
     [InlineData("https://fedora-dev.dlip.digirati.io/fcrepo/rest/fcr:tx/abc", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc")]
     [InlineData("http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/", "http://fedora-dev.internal.dlip.digirati.io/fcrepo/rest/fcr:tx/abc")]
