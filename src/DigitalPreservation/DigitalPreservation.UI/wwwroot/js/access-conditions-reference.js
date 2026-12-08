@@ -5,7 +5,7 @@
 // looks values up and never applies the matrix itself.
 
 function explorerOutcome(explorer, restriction, statement) {
-    return (explorer.outcomes[restriction] ?? {})[statement] ?? [];
+    return explorer.outcomes[restriction]?.[statement] ?? [];
 }
 
 // The mods:accessCondition elements a node with these two choices of its own carries after a save.
@@ -30,41 +30,49 @@ function explorerCellKeys(explorer, restriction, statement) {
     };
 }
 
-function showExplorer(explorer) {
-    const restriction = document.getElementById('explorerRestriction').value;
-    const statementKey = document.getElementById('explorerStatement').value;
-    const statement = statementKey ? explorer.statements[statementKey] : null;
-    const outcome = explorerOutcome(explorer, restriction, statementKey);
+function showDerivedValue(element, cell) {
+    const hasValue = cell != null && cell.value !== null;
+    element.textContent = hasValue ? cell.label : 'None';
+    element.classList.toggle('ac-none', !hasValue);
+    element.style.setProperty('--step', hasValue ? cell.step : 0);
+    element.style.setProperty('--last-step', hasValue ? Math.max(1, cell.steps - 1) : 1);
+}
 
-    for (const element of document.querySelectorAll('.ac-derived-value')) {
-        const cell = outcome.find(c => c.type === element.dataset.derivedType);
-        const hasValue = cell && cell.value !== null;
-        element.textContent = hasValue ? cell.label : 'None';
-        element.classList.toggle('ac-none', !hasValue);
-        element.style.setProperty('--step', hasValue ? cell.step : 0);
-        element.style.setProperty('--last-step', hasValue ? Math.max(1, cell.steps - 1) : 1);
-    }
-
-    document.getElementById('explorerStatementDescription').textContent = statement?.description ?? '';
-    document.getElementById('explorerCategory').textContent = statement?.category ? `Category: ${statement.category}` : '';
-
+function showRights(statement) {
     const rights = document.getElementById('explorerRights');
     rights.replaceChildren();
-    if (statement?.rights) {
-        const link = document.createElement('a');
-        link.href = statement.rights;
-        link.textContent = statement.rightsLabel ?? statement.rights;
-        const uri = document.createElement('span');
-        uri.className = 'font-monospace small d-block text-break';
-        uri.textContent = statement.rights;
-        rights.append(link, uri);
-    } else {
+    if (!statement?.rights) {
         rights.textContent = 'None';
+        return;
     }
+    const link = document.createElement('a');
+    link.href = statement.rights;
+    link.textContent = statement.rightsLabel ?? statement.rights;
+    const uri = document.createElement('span');
+    uri.className = 'font-monospace small d-block text-break';
+    uri.textContent = statement.rights;
+    rights.append(link, uri);
+}
+
+function showStatement(statement) {
+    document.getElementById('explorerStatementDescription').textContent = statement?.description ?? '';
+    document.getElementById('explorerCategory').textContent = statement?.category ? `Category: ${statement.category}` : '';
+    showRights(statement);
     document.getElementById('explorerRequiredStatement').textContent = statement?.requiredStatement ?? 'None';
     if (statement?.requiredStatementLabel) {
         document.getElementById('explorerRequiredStatementLabel').textContent = statement.requiredStatementLabel;
     }
+}
+
+function showExplorer(explorer) {
+    const restriction = document.getElementById('explorerRestriction').value;
+    const statementKey = document.getElementById('explorerStatement').value;
+    const outcome = explorerOutcome(explorer, restriction, statementKey);
+
+    for (const element of document.querySelectorAll('.ac-derived-value')) {
+        showDerivedValue(element, outcome.find(c => c.type === element.dataset.derivedType));
+    }
+    showStatement(statementKey ? explorer.statements[statementKey] : null);
 
     const lines = explorerMetsLines(explorer, restriction, statementKey);
     document.getElementById('explorerMets').textContent = lines.length > 0 ? lines.join('\n') : '(no access conditions)';
