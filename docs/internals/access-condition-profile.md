@@ -307,7 +307,7 @@ Reading the matrix:
 | `PA1` | `low-risk` | 1 |
 | `PA1` | `medium-risk`, `high-risk` or `unassessed` | 2 |
 | `PA1` | no statement (nothing set, nothing inherited) | 2 - treated as unassessed |
-| `PA1` | a statement the profile does not know | 3 (the `*` cell) |
+| `PA1` | a statement the profile does not know | 2 (the `*` cell; Leeds changed it from 3 on 4 December 2026) |
 | `PA2` or `PA3` | anything | 3 |
 | `PA4` | anything | 4 |
 | `PA-unassessed`, or none | anything | 5 |
@@ -321,13 +321,16 @@ Tier 2 under `PA1`, and material with holder or donor conditions reaches Tier 3 
 document itself, against an expected table restated from the spreadsheet.
 
 **Open, pending Leeds** (tracked on [issue #433](https://github.com/digirati-co-uk/digital-preservation/issues/433)):
-the statement keys are ours, and each now records its EMu SPRIG and IRN (SPRIG-4029, *estate conditions*,
-is assumed to be the contractual statement); two statements have placeholder
-text (contractual restrictions, preservation copies only); the rights mapping is our draft (`InC` for
+the statement keys are ours, and each records its EMu SPRIG and IRN from the spreadsheet's *REPROD SPRIG*
+tab (which on 8 December 2026 gave *estate conditions*, SPRIG-4029, and *contract*, SPRIG-4030, as two
+statements, and *no copying allowed*, SPRIG-4017, as a third we did not have); two statements have placeholder
+text because Leeds' is still "TBC" (contractual restrictions, estate conditions); the labels are in the
+style of the *DATA FOR DIGIRATI* tab, though the SPRIG tabs word some titles differently; the rights mapping is our draft (`InC` for
 in copyright, `InC-RUU` for orphan works rather than the EU-only `InC-OW-EU`, `CNE` for
 unassessed, the Public Domain Mark for out of copyright); the contractual statement is placed under high risk as its label says, though the matrix lists
-in-contract material under medium (the same tier under PA1); *Copyright - in - high risk (no
-copying)* is in the SPRIGS list but not the dropdown; the `requiredStatement` label (`Rights`) and
+in-contract material under medium (the same tier under PA1); Leeds have said a rights statement URI
+should apply only to statements for material that is online, and which those are is not yet settled;
+the `requiredStatement` label (`Rights`) and
 the type names (`copyright statement`, `tier`) are our choices.
 
 ## Changing a profile that is already in use

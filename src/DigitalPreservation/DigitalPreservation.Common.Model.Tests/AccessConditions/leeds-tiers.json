@@ -8,15 +8,17 @@
     "inc-low-risk-uol": "1",
     "inc-medium-risk-terminal": "2",
     "inc-high-risk": "2",
+    "inc-high-risk-no-copying": "2",
     "inc-high-risk-orphan": "2",
     "inc-high-risk-orphan-2039": "2",
     "inc-high-risk-uol": "2",
+    "inc-high-risk-estate": "2",
     "inc-contractual": "2",
     "inc-unassessed": "2",
     "inc-holder-preservation": "2"
   },
   "pa1WithNoStatement": "2",
-  "pa1WithAnUnknownStatement": "3",
+  "pa1WithAnUnknownStatement": "2",
   "tierByOtherRestriction": {
     "PA2": "3",
     "PA3": "3",
