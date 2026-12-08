@@ -510,7 +510,8 @@ public class DerivedAccessConditionsWriterTests
         SetStatement(fullMets, "objects", "renamed-statement");
         await metsManager.WriteMets(fullMets);
 
-        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("3");
+        // Leeds set this cell to 2 on 4 December 2026; it was 3.
+        TypedConditions(metsUri, "DMD_objects", "tier").Should().Equal("2");
         TypedConditions(metsUri, "DMD_objects", Statement).Should().Equal("renamed-statement"); // the value itself is kept
         AssertDerivedInvariant((await parser.GetMetsFileWrapper(metsUri)).Value!, provider.Profile!);
     }
