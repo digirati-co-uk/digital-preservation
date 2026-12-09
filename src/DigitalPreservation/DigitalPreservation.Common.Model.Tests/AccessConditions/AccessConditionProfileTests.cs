@@ -130,7 +130,7 @@ public class AccessConditionProfileTests
     {
         // The point of referencing entries by key: the same words are stated once.
         var statements = Leeds().Statements!;
-        statements.IiifRightsFor("inc-high-risk").Should().BeSameAs(statements.IiifRightsFor("inc-medium-risk-terminal"));
+        statements.IiifRightsFor("inc-high-risk").Should().BeSameAs(statements.IiifRightsFor("inc-medium-risk"));
         statements.Iiif!.Entries.Select(e => e.RequiredStatement).Where(text => !text!.StartsWith("[PLACEHOLDER"))
             .Should().OnlyHaveUniqueItems("two entries with the same text should be one entry");
     }
@@ -140,7 +140,7 @@ public class AccessConditionProfileTests
     {
         var statements = Leeds().Statements!;
         statements.ColumnFor(null).Should().Be(StatementProfile.NoneKey);
-        statements.ColumnFor("inc-low-risk-orphan-2039").Should().Be("low-risk");
+        statements.ColumnFor("inc-low-risk-2039").Should().Be("low-risk");
         statements.ColumnFor("renamed-statement").Should().Be(StatementProfile.Wildcard);
     }
 
@@ -271,7 +271,7 @@ public class AccessConditionProfileTests
     {
         var profile = Leeds();
         var statements = profile.Statements!;
-        statements.Values[0].ExternalIds = new() { ["emu-sprig"] = ["SPRIG-164"] }; // inc-unassessed's
+        statements.Values[0].ExternalIds = new() { ["emu-sprig"] = ["SPRIG-164"] }; // c-unassessed's
         statements.Derived[0].Values[1].ExternalIds!["emu-sprig"] = ["SPRIG-4006"];  // tier 0's
 
         var errors = profile.Validate();

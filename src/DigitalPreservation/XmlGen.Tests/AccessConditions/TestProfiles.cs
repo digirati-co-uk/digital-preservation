@@ -14,7 +14,7 @@ public static class TestProfiles
     // Statement keys from the Leeds document, by the copyright status column they fall into.
     public const string OutOfCopyright = "out-of-copyright";        // PA1: tier 0
     public const string LowRisk = "inc-low-risk";                   // PA1: tier 1
-    public const string PreservationOnly = "inc-holder-preservation"; // PA1: tier 2 (high risk)
+    public const string PreservationOnly = "inc-high-risk-preservation"; // PA1: tier 2 (high risk)
 
     /// <summary>
     /// The Leeds profile as deployed (Preservation.API/AccessConditionProfiles/leeds.json).

@@ -27,19 +27,19 @@ const explorer = {
     noneRow: '__none__',
     noneColumn: '__none__',
     statements: {
-        'inc-low-risk-orphan-2039': { column: 'low-risk', rights: 'http://rightsstatements.org/vocab/InC-RUU/1.0/' },
+        'inc-low-risk-2039': { column: 'low-risk', rights: 'http://rightsstatements.org/vocab/InC-RUU/1.0/' },
         'no-rights': { column: 'high-risk', rights: null }
     },
     outcomes: {
-        '': { '': [tier(null, -1)], 'inc-low-risk-orphan-2039': [tier('5', 5)], 'no-rights': [tier('5', 5)] },
-        'PA1': { '': [tier('2', 2)], 'inc-low-risk-orphan-2039': [tier('1', 1)], 'no-rights': [tier('2', 2)] }
+        '': { '': [tier(null, -1)], 'inc-low-risk-2039': [tier('5', 5)], 'no-rights': [tier('5', 5)] },
+        'PA1': { '': [tier('2', 2)], 'inc-low-risk-2039': [tier('1', 1)], 'no-rights': [tier('2', 2)] }
     }
 };
 
 test('both choices give the four elements a save writes, in the order METS carries them', () => {
-    assert.deepEqual([...explorerMetsLines(explorer, 'PA1', 'inc-low-risk-orphan-2039')], [
+    assert.deepEqual([...explorerMetsLines(explorer, 'PA1', 'inc-low-risk-2039')], [
         '<mods:accessCondition type="restriction on access">PA1</mods:accessCondition>',
-        '<mods:accessCondition type="copyright statement">inc-low-risk-orphan-2039</mods:accessCondition>',
+        '<mods:accessCondition type="copyright statement">inc-low-risk-2039</mods:accessCondition>',
         '<mods:accessCondition type="use and reproduction">http://rightsstatements.org/vocab/InC-RUU/1.0/</mods:accessCondition>',
         '<mods:accessCondition type="tier">1</mods:accessCondition>'
     ]);
@@ -63,7 +63,7 @@ test('a statement with no rights statement writes no use and reproduction elemen
 });
 
 test('the matrix cell is the level row and the statement\'s category column', () => {
-    assert.deepEqual({ ...explorerCellKeys(explorer, 'PA1', 'inc-low-risk-orphan-2039') }, { row: 'PA1', column: 'low-risk' });
+    assert.deepEqual({ ...explorerCellKeys(explorer, 'PA1', 'inc-low-risk-2039') }, { row: 'PA1', column: 'low-risk' });
     assert.deepEqual({ ...explorerCellKeys(explorer, '', '') }, { row: '__none__', column: '__none__' });
 });
 
