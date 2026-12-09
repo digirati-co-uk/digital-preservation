@@ -242,11 +242,11 @@ A notice for any other service needs no action beyond a restart at a convenient 
 
 ## Rolling out the RFC 010 changes to test and production (#465)
 
-This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Section E covers #440. Later steps (#443, #452) add their own sections here. For #452, that means a rehearsed rollback.
+This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Section E covers #440, and section F covers #452 (Fedora 7.0.0) and its rehearsed rollback. #443 needs no section: decision D2 keeps Fedora's default.
 
 ### What changes, and where it is now
 
-Status as of 2 December 2026 (row E: 8 December 2026):
+Status as of 2 December 2026 (row E: 8 December 2026; row F: 9 December 2026):
 
 | Change | What it does | Restarts | Dev | Test | Production |
 |---|---|---|---|---|---|
@@ -255,6 +255,7 @@ Status as of 2 December 2026 (row E: 8 December 2026):
 | **C.** preservation-ops #89 + #92 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names | **Fedora** | ✅ applied and tested (#92 is applied from its branch, not merged yet) | – (task definition `dlip-pres-test-fedora:5`) | – (`dlip-pres-prod-fedora:6`) |
 | **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0`: the release brings 46 commits and 2 migrations | – runs an image from 27 October (about `v1.3.4`): the release brings all of `v1.4.0` as well, and **6 migrations**. This is the first full release to production since October |
 | **E.** preservation-ops #94 | The Storage API and importer reach Fedora through an internal load balancer, over HTTP (#440, decision D3) | **Fedora, the Storage API and the importer** | ✅ applied and tested, 8 Dec (results on #440) | – | – |
+| **F.** digital-preservation #545, then a preservation-ops pin | `FedoraClient` reads 7.0.0's JSON-LD (released first, on 6.5.1), then Fedora 6.5.1 becomes 7.0.0 (#452) | **All services** for the release, then **Fedora and the Storage API** for the upgrade | #545 in review. Rehearsal not yet run | – | – |
 | digital-preservation #516 | Runbook corrections | Nothing | Documentation | | |
 
 ### Before any window
@@ -280,6 +281,8 @@ Status as of 2 December 2026 (row E: 8 December 2026):
 - C and D are independent: D's code works against the old and the new Fedora settings.
 
 **E needs C's window.** On ops `main`, `module.fedora` includes #94's second load balancer, so C's `-target=module.fedora` plan can't run until E's base step is applied, and it then makes E's Fedora change too. Do them together: apply E's base before the window, then apply C and E's services in one window, with one Fedora restart. #440 asks for this ("ideally in the same window as #441"). **Gate:** D3, decided on 8 December 2026 (#440, recorded in ADR 001 by digital-preservation-docs#101).
+
+**F comes last, and never in the same step as a release.** #545 reaches each environment in a release (D or later) while Fedora is still 6.5.1. That environment's Fedora moves to 7.0.0 later, as an ops-only change. On dev, F1's gates come first.
 
 **Across environments:** dev (done), then test, then production. Move on only when:
 
@@ -478,6 +481,82 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
   - Base only after services: the services stack reads the internal load balancer's and the zone's outputs from base.
   - A job saved mid-commit during the switch keeps the internal URL. Without #540 (see step 3), the reconciler would use it as stored, so check `select id from import_jobs where active and commit_transaction is not null` first, as in step 3.
 
+### F. Fedora 7.0.0: #452 (per environment, after #545 is released there)
+
+Fedora 7.0.0 changes no storage format (ocfl-java 2.2.1 in both), but it upgrades its database tooling when it starts: Flyway 9.22.3 becomes 11.20.3. After that, 6.5.1 can't start against the same database. **So rolling back Fedora means restoring its database as it was before the upgrade.** This section is written so that each step can be undone on its own.
+
+**Rules, for as long as 6.5.1 might come back:**
+- **The code supports both versions.** #545 makes `FedoraClient` read both versions' JSON-LD, so rolling Fedora back needs no code change.
+- **CI keeps both contract suites,** `*651Tests` and `*700Tests`. Don't drop the 6.5.1 ones when dev moves to 7. They can go once 7.0.0 has run in production for *(to agree: four weeks?)* and the rollback is retired, recorded on #452.
+- **Never change the code and Fedora in the same step.** Release #545 to an environment while it is still on 6.5.1, let it run, and only then move that environment's Fedora, as an ops-only change. Release D, or any later release from `main`, carries #545.
+
+**What 7.0.0 changes that we depend on** (checked on 9 December 2026 against the pinned images):
+- **JSON-LD:** prefixes only, and no guaranteed `@graph` order. #545 handles both.
+- **Fedora's own tables, which the Storage API reads directly** (`FedoraDB`: `containment`, `simple_search`, `search_rdf_type`). Only `R__Create_search.sql` differs, and only in its indexes: two added, four moved. There are no column changes, so `FedoraDB`'s queries are unaffected. The changed file is why the Flyway checksum changes.
+- **Containment:** the same on both versions. With `FedoraClient`'s own `Prefer` header, the same set of resources is listed, for a plain container and for an Archival Group with nested folders. That holds when other resources inside and outside the group refer to it. Inbound references never appear as containment or as extra `@graph` nodes. 7.0.0 adds only `fedora:hasParent` on every node and `premis3:size` on binaries, which nothing reads. We create no Direct or Indirect containers and ask for no membership or inbound references, so 7.0.0's membership changes don't reach us.
+- **Fedora's storage layer** is `fcrepo-storage-ocfl` 6.4.0 in 6.5.1 and 7.0.0 in 7.0.0, with the same classes. Whether 6.5.1 reads, and adds versions to, objects 7.0.0 wrote is what step 6 of the rehearsal proves.
+
+**Writes on 7.0.0 are the hard part of a rollback.** Anything imported on 7.0.0 is in OCFL, but the restored database doesn't know about it. The Storage API's own database does, because it isn't restored. So a rollback either:
+- **freezes imports** from the upgrade until we commit to 7.0.0, so the restored database is complete; or
+- **includes a rebuild** of 6.5.1's index from OCFL.
+
+The rehearsal measures the rebuild, so we can choose per environment. A rebuild reads every object in the bucket, so production's takes longest.
+
+#### F1. The rehearsal on dev, and its gates
+
+Record each result on #452. Gates 2, 3 and 5 run in step 4 of the rehearsal, while dev is on 7.0.0, and gate 4 closes it. Dev moves to 7.0.0 for good, and test after it, only when all six are green.
+
+| Gate | What must be true |
+|---|---|
+| **1** | #545 deployed to dev, still on 6.5.1: full e2e green |
+| **2** | 7.0.0: full e2e green |
+| **3** | 7.0.0: the 38.7 GB import, and a file over 5 GB |
+| **4** | The rollback rehearsal below, then full e2e green again on 6.5.1 |
+| **5** | 7.0.0: the manual smoke test (below) |
+| **6** | No job mid-commit at either switch (`select id from import_jobs where active and commit_transaction is not null` returns no rows) |
+
+
+**The rehearsal.** It needs someone who can create and rename databases on that RDS instance, which is the master user.
+
+1. **Make everything idle.** Run the importer idle check (Before any window), then scale the importer to 0. Check gate 6.
+2. **Stop the Storage API and Fedora.** The Storage API connects to Fedora's database directly, and copying or renaming a database needs no other connections to it.
+3. **Save Fedora's database.**
+   - Take a manual RDS snapshot, `dlip-pres-<env>-pre-fedora7`. This is only a safety net, since restoring it means a new instance.
+   - Then copy the database within the instance: `CREATE DATABASE fedora_pre7 TEMPLATE <fedora db> OWNER <fedora user>;`.
+   - Record the Flyway history (`select version, checksum from flyway_schema_history order by installed_rank`) and the row counts of `containment` and `simple_search`.
+4. **Upgrade.** Apply services with `-target=module.fedora -var fedora_image=<7.0.0 pin>`, then start Fedora and the Storage API, but not yet the importer.
+   - **Check:** Fedora's startup and Flyway logs; health `401` on both target groups; the Flyway history now at 11.
+   - **Then run gates 2, 3 and 5.**
+   - **Also, on 7.0.0:** import a small Archival Group, `_for_testing/rollback-probe`, then import a second version of it. These are the writes the restored database won't know about.
+5. **Roll back.** Check gate 6, then scale the importer, the Storage API and Fedora to 0. Rename the databases: `ALTER DATABASE <fedora db> RENAME TO fedora_7rehearsal;` and `ALTER DATABASE fedora_pre7 RENAME TO <fedora db>;`. Then apply services without the variable (6.5.1).
+   - **First, without a rebuild:** start Fedora and the Storage API, and check that the Flyway history is back to the one recorded in step 3, and so are the row counts. Also check that `rollback-probe` is **unknown to Fedora**, which is the failure the rebuild fixes.
+   - **Then rebuild:** restart Fedora with its rebuild-on-start setting (6.5.1's `fcrepo.rebuild.on.start=true`, set for this start only). **Time it, and record the object count,** so the time can be scaled to test and production.
+6. **Prove 6.5.1 reads what 7.0.0 wrote.** On 6.5.1, check that:
+   - `rollback-probe` reads in the UI;
+   - its versions show both versions imported on 7.0.0;
+   - an import of a **third** version of it completes.
+
+   Then run gate 4.
+7. **Tidy up.** Turn the rebuild setting off again. Run `DROP DATABASE fedora_7rehearsal;`. Keep the RDS snapshot for a week.
+8. **Decide the rollback policy for test and production** (a freeze or a rebuild), from the rebuild time, and record it on #452.
+
+**The manual smoke test (gate 5),** on 7.0.0:
+- browse a wide container: the 2,796-file Archival Group, `_for_testing/bm-440-nat-2`;
+- view an Archival Group's versions;
+- rename a file and a folder;
+- delete an Archival Group and create it again (tombstones);
+- export;
+- the `curl` commands in [the wedged Archival Group runbook](./wedged-archival-group.md), which read Fedora's JSON directly.
+
+#### F2. For good: dev, then test, then production
+
+Dev, only after F1 is green. Test and production, only with #545 released to that environment and run on 6.5.1 for at least a few days, and after the environment before has run 7.0.0 for *(to agree: a week?)* with no alarms besides the expected ones.
+
+1. **In a window,** with the importer idle and gate 6 checked, do steps 1 to 4 of the rehearsal: snapshot, copy the database, upgrade, check. Run e2e and a small import.
+2. **Pin 7.0.0 in preservation-ops** for that environment, so the next plan doesn't undo it.
+3. **Rollback:** step 5 of the rehearsal, under the policy chosen in step 8. With a freeze, there's no rebuild, as long as nothing was imported on 7.0.0. With a rebuild, allow the measured time.
+4. **Keep `fedora_pre7` until we commit to 7.0.0** in that environment, then drop it. That's the end of the rollback window, and of any import freeze.
+
 ### Restarts and running imports
 
 - **Fedora** (C, any retirement, a rollback of C): any import in flight fails. Since #444, if the importer survives, the outcome check (#383, #459) records the truth. If Fedora dies mid-upload, it can leave an orphaned version: state 1 in [the wedged Archival Group runbook](./wedged-archival-group.md).
@@ -499,6 +578,9 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
 | Record each environment's result on #441, #442, #448, #444, #459 and #460 | Whoever applied it |
 | E's base step and the database scan, per environment | *(to agree)* |
 | Record each environment's result on #440 | Whoever applied it |
+| F1, the rehearsal on dev | Brian (the database steps, as the master user) and Claude |
+| F2 on test, then production | *(to agree)* |
+| Record each gate and environment on #452 | Whoever ran it |
 
 ## Running locally
 
