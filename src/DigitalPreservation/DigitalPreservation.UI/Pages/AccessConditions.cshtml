@@ -132,8 +132,9 @@ else
                     <!option value="">(nothing set)</!option>
                     @foreach (var group in groups)
                     {
+                        var groupStatements = group.Rows.Select(row => row.Statement).ToList();
                         <optgroup label="@group.Label">
-                            @foreach (var statement in group.Rows.Select(row => row.Statement))
+                            @foreach (var statement in groupStatements)
                             {
                                 <!option value="@statement.Value">@statement.Label</!option>
                             }
