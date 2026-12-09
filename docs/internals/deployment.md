@@ -511,10 +511,12 @@ So each step can be undone on its own: a bad release is rolled back without touc
 
 Each one is recorded on #452, with the e2e run linked.
 
+**G1 and G2 are run with both #545 and #553 deployed.** A run with #545 alone doesn't count for #553: #553 makes every read fail on a response it doesn't recognise (a node with no `@id` or no `@type`, among others), and that applies to 6.5.1's responses as well as 7.0.0's. So run them again once #553 is on dev, on 6.5.1, before release D is cut.
+
 | | Gate | Result |
 |---|---|---|
-| G1 | Full e2e green on **6.5.1** with #545 deployed | |
-| G2 | Reading the wide Archival Group (2,796 files in one folder) through the Storage API on 6.5.1 with #545: same result, and no slower | |
+| G1 | Full e2e green on **6.5.1** with #545 **and #553** deployed | |
+| G2 | Reading the wide Archival Group (2,796 files in one folder) through the Storage API on 6.5.1 with #545 **and #553**: same result, and no slower | |
 | G3 | Full e2e green on **7.0.0** | |
 | G4 | The large import (2,796 files, 38.7 GB) and a file over 5 GB complete on 7.0.0. Timings recorded beside #443's runs | |
 | G5 | The manual smoke test below passes on 7.0.0 | |
@@ -614,7 +616,7 @@ It answers three questions. Until it has, there is no rollback. It runs in two p
 
 | Before | What must be true |
 |---|---|
-| **Dev moves to 7.0.0** | #545 and #553 are merged, with their reviews addressed. G1 and G2 are recorded. *(Part 1 of the rehearsal moved dev to 7.0.0 and back on 9 Dec, before this, with the importer at zero throughout.)* |
+| **Dev moves to 7.0.0** | #545 and #553 are merged, with their reviews addressed. G1 and G2 are recorded, run with both deployed. *(Part 1 of the rehearsal moved dev to 7.0.0 and back on 9 Dec, before this, with the importer at zero throughout.)* |
 | **Test** | G3 to G8 are recorded on #452. This section has no *(rehearsal to fill in)* left, and is agreed by Brian, Frank and Tom. Test runs a release that includes #545 and #553, on 6.5.1, and has for a week |
 | **Production** | Test has run 7.0.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545 and #553, on 6.5.1, and has for a week. The window, and who decides to stay or roll back, are agreed with Leeds |
 
