@@ -44,4 +44,9 @@ public class PipelineRunJob
 
     public string? RunUser { get; set; }
     public string? Errors { get; set; }
+
+    /// <summary>
+    /// JSON list of the files in which the run's virus scan found something (#551); null when none.
+    /// </summary>
+    public string? Infected { get; set; }
 }

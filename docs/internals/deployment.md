@@ -90,7 +90,7 @@ The same sections as the Storage API, minus everything to do with serving HTTP: 
 | `Storage` | The root URI of the Storage API it calls. |
 | `ResourceMutator` | The Storage API and Preservation API roots, used to rewrite URIs in both directions as resources pass through. |
 | `Storage-AWS`, `AwsStorage` | AWS profile and region; the default deposit working bucket and health check key. |
-| `AzureAd`, `KnownClients` | As for the Storage API. |
+| `AzureAd`, `KnownClients` | As for the Storage API. A `KnownClients` entry here can also carry `AllowPipeline` (#410) and `AllowInfectedFiles` (#551). **`AllowInfectedFiles` is off unless set:** an import job from that caller that would add or patch a file with a virus is refused with `422`. Set it only for a caller that has a reason to keep infected files; it still has to send `acknowledgeInfected` on each job. People using the UI aren't governed by it: they are shown the files and have to tick a box. |
 | `TokenProvider` | The registration the API uses to obtain its *own* token when calling the Storage API. |
 | `PipelineOptions` | The SNS topic ARN pipeline run requests are published to. |
 | `AccessConditions` | The standard form: a plain list of the access-restriction values a person can choose, served at `/access-conditions`; `appsettings.Example.json` shows it. `AllowMultipleAccessConditions` beside it allows several per node. |

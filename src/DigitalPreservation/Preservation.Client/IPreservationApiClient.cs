@@ -57,7 +57,7 @@ public interface IPreservationApiClient
     /// resulting version out of the published Activity Stream, for maintenance that changes how an
     /// object is recorded rather than what it holds.
     /// </summary>
-    Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, CancellationToken cancellationToken);
+    Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, bool acknowledgeInfected, CancellationToken cancellationToken);
     Task<Result> DeleteContainer(string path, bool requestPurge, CancellationToken cancellationToken);
     Task<Result<List<Uri>>> GetAllAgents(CancellationToken cancellationToken);
     

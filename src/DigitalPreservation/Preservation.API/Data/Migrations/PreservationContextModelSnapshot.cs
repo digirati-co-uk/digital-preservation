@@ -426,6 +426,10 @@ namespace Preservation.API.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("errors");
 
+                    b.Property<string>("Infected")
+                        .HasColumnType("text")
+                        .HasColumnName("infected");
+
                     b.Property<DateTime>("LastUpdated")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_updated");

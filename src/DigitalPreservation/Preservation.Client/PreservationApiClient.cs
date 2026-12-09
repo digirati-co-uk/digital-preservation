@@ -233,12 +233,13 @@ public class PreservationApiClient(
             cancellationToken: cancellationToken);
     }
 
-    public async Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, CancellationToken cancellationToken)
+    public async Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, bool acknowledgeInfected, CancellationToken cancellationToken)
     {
         var importJob = new ImportJob
         {
             Id = new Uri(preservationHttpClient.BaseAddress + $"/deposits/{depositId}/importjobs/diff"),
-            SuppressActivityStreamEvent = suppressActivityStreamEvent
+            SuppressActivityStreamEvent = suppressActivityStreamEvent,
+            AcknowledgeInfected = acknowledgeInfected
         };
         var uri = new Uri($"/deposits/{depositId}/importjobs", UriKind.Relative);
         return await SendForJsonNotNull<ImportJobResult>(

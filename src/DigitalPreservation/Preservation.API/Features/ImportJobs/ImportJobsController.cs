@@ -4,6 +4,7 @@ using DigitalPreservation.Common.Model.LogHelpers;
 using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Core.Auth;
 using DigitalPreservation.Core.Web;
 using DigitalPreservation.Mets;
 using DigitalPreservation.Utils;
@@ -108,7 +109,11 @@ public class ImportJobsController(
         var validationResult = await ValidateDeposit(deposit, 0);
         if (validationResult != null) return this.StatusResponseFromResult(validationResult);
         
-        if (IsPostedDiffReference(importJob, Request.Path))
+        // What the caller says about infected files is read before the body is replaced by a diff.
+        // The list of them never comes from the caller (#551).
+        var acknowledgeInfected = importJob.AcknowledgeInfected;
+        var isDiffReference = IsPostedDiffReference(importJob, Request.Path);
+        if (isDiffReference)
         {
             logger.LogInformation("Submitted import job is a diff reference, creating job...");
             // The posted body is about to be replaced by a freshly generated diff, so anything the
@@ -120,6 +125,7 @@ public class ImportJobsController(
                 importJob = diffImportJobResult.Value;
                 importJob.OriginalId = GetDiffUri(depositId);
                 importJob.SuppressActivityStreamEvent = suppressActivityStreamEvent;
+                importJob.AcknowledgeInfected = acknowledgeInfected;
             }
             else
             {
@@ -153,6 +159,36 @@ public class ImportJobsController(
         if (JobDoesNotBelongToDeposit(importJob, depositId, deposit) is { } mismatch)
         {
             return mismatch;
+        }
+
+        if (!isDiffReference)
+        {
+            // A job posted in full: its infected list is the caller's, so work it out from the
+            // deposit. Last of the checks, because it reads the deposit's files, and only now is
+            // the job known to belong to this deposit.
+            var infectedResult = await mediator.Send(new GetInfectedBinaries(deposit, importJob), cancellationToken);
+            if (infectedResult.Failure)
+            {
+                return this.StatusResponseFromResult(infectedResult);
+            }
+            importJob.Infected = infectedResult.Value is { Count: > 0 } ? infectedResult.Value : null;
+        }
+
+        var mayPreserveInfected = configuration.GetValue<bool>("FeatureFlags:DisableAuth")
+            || CallerResolver.MayPreserveInfectedFiles(User, HttpContext.RequestServices?.GetService<IClientDirectory>());
+        if (InfectedRefusal(importJob.Infected, importJob.AcknowledgeInfected, mayPreserveInfected) is { } infectedRefusal)
+        {
+            logger.LogWarning("{Message} (deposit {DepositId}, caller {Caller})",
+                infectedRefusal, depositId, User.GetCallerIdentity());
+            return this.ProblemFor(ErrorCodes.Unprocessable, infectedRefusal);
+        }
+        if (importJob.Infected is { Count: > 0 })
+        {
+            // Loudly: this is the record that someone chose to preserve them.
+            logger.LogWarning(
+                "Import job for {ArchivalGroup} from deposit {DepositId} will preserve {Count} file(s) with a virus, acknowledged by {Caller}: {Files}",
+                importJob.ArchivalGroup, depositId, importJob.Infected.Count, User.GetCallerIdentity(),
+                string.Join(", ", importJob.Infected));
         }
 
         var executeImportJobResult = await mediator.Send(new ExecuteImportJob(importJob, User), cancellationToken);
@@ -358,6 +394,30 @@ public class ImportJobsController(
     /// different Deposit, no Deposit at all, a different Archival Group, or binaries from outside
     /// the deposit's file area; null when everything belongs.
     /// </summary>
+    /// <summary>
+    /// Why an import job that would add or patch files with a virus can't run, or null when it can
+    /// (#551). Two things are needed: the caller is allowed to preserve infected files at all, and
+    /// has said so on this job.
+    /// </summary>
+    internal static string? InfectedRefusal(List<InfectedFile>? infected, bool acknowledged, bool mayPreserveInfected)
+    {
+        if (infected is not { Count: > 0 })
+        {
+            return null;
+        }
+        const int shown = 10;
+        var files = string.Join(", ", infected.Take(shown))
+                    + (infected.Count > shown ? $", and {infected.Count - shown} more" : "");
+        var found = $"A virus was found in {infected.Count} file(s) this import job would preserve: {files}.";
+        if (!mayPreserveInfected)
+        {
+            return $"{found} This caller isn't allowed to preserve infected files. Remove or replace them in the deposit, and run the pipeline again.";
+        }
+        return acknowledged
+            ? null
+            : $"{found} To preserve them anyway, send the import job with acknowledgeInfected set to true.";
+    }
+
     private ActionResult? JobDoesNotBelongToDeposit(ImportJob importJob, string depositId, Deposit deposit)
     {
         string? message = null;

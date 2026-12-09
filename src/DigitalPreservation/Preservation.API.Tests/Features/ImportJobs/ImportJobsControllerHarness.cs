@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Preservation.API.Features.Deposits.Requests;
@@ -53,6 +54,9 @@ public static class ImportJobsControllerHarness
             }));
         A.CallTo(() => mediator.Send(A<GetImportJobResultsForDeposit>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(new List<ImportJobResult>()));
+        // No file in the deposit has a virus, unless a test says otherwise (#551).
+        A.CallTo(() => mediator.Send(A<GetInfectedBinaries>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new List<InfectedFile>()));
         A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(new ImportJobResult
             {
@@ -75,7 +79,9 @@ public static class ImportJobsControllerHarness
         IMediator mediator,
         bool migrationFlagOn = false,
         string? requestPath = null,
-        IUrlHelper? urlHelper = null)
+        IUrlHelper? urlHelper = null,
+        System.Security.Claims.ClaimsPrincipal? user = null,
+        DigitalPreservation.Core.Auth.IClientDirectory? clients = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
@@ -88,6 +94,16 @@ public static class ImportJobsControllerHarness
             Preservation = "https://preservation.test"
         }));
         var httpContext = new DefaultHttpContext();
+        if (user != null)
+        {
+            httpContext.User = user;
+        }
+        if (clients != null)
+        {
+            httpContext.RequestServices = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+                .AddSingleton(clients)
+                .BuildServiceProvider();
+        }
         if (requestPath != null)
         {
             httpContext.Request.Path = new PathString(requestPath);

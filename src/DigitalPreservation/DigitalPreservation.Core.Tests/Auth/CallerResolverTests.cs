@@ -12,8 +12,42 @@ public class CallerResolverTests
     private static ClientDirectory Directory() => new(new Dictionary<string, ClientProfile>
     {
         [Goobi] = new() { Name = "goobi", DepositBucket = "leeds-goobi-deposits" },
-        [Iiif] = new() { Name = "iiif-builder" }
+        [Iiif] = new() { Name = "iiif-builder" },
+        [MalwareArchive] = new() { Name = "malware-archive", AllowInfectedFiles = true }
     });
+
+    private const string MalwareArchive = "33333333-3333-3333-3333-333333333333";
+
+    [Fact]
+    public void MayPreserveInfectedFiles_KnownMachine_WithNoSetting_MayNot()
+    {
+        // #551: the default for a client with no flag is to refuse.
+        CallerResolver.MayPreserveInfectedFiles(Principal(("azp", Goobi)), Directory()).Should().BeFalse();
+    }
+
+    [Fact]
+    public void MayPreserveInfectedFiles_KnownMachine_WithTheSetting_May()
+    {
+        CallerResolver.MayPreserveInfectedFiles(Principal(("appid", MalwareArchive)), Directory()).Should().BeTrue();
+    }
+
+    [Fact]
+    public void MayPreserveInfectedFiles_UnknownMachine_MayNot()
+    {
+        CallerResolver.MayPreserveInfectedFiles(Principal(("azp", "44444444-4444-4444-4444-444444444444")), Directory())
+            .Should().BeFalse();
+        CallerResolver.MayPreserveInfectedFiles(Principal(), Directory()).Should().BeFalse();
+        CallerResolver.MayPreserveInfectedFiles(Principal(("azp", MalwareArchive)), clients: null).Should().BeFalse();
+    }
+
+    [Fact]
+    public void MayPreserveInfectedFiles_Human_May_Whatever_App_They_Signed_In_Through()
+    {
+        // A person is shown the files and asked; the setting is for machine callers.
+        CallerResolver.MayPreserveInfectedFiles(
+                Principal(("preferred_username", "alice@leeds.ac.uk"), ("azp", Goobi)), Directory())
+            .Should().BeTrue();
+    }
 
     private static ClaimsPrincipal Principal(params (string Type, string Value)[] claims)
         => new(new ClaimsIdentity(claims.Select(c => new Claim(c.Type, c.Value)), "test"));

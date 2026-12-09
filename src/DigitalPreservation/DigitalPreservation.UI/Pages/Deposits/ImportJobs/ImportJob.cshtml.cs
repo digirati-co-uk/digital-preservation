@@ -69,8 +69,16 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         [FromRoute] string importJobId,
         [FromForm] bool suppressActivityStreamEvent,
         [FromForm] int notScannedCount,
-        [FromForm] bool confirmNotScanned)
+        [FromForm] bool confirmNotScanned,
+        [FromForm] int infectedCount,
+        [FromForm] bool confirmInfected)
     {
+        if (InfectedRefusal(infectedCount, confirmInfected) is { } infectedRefusal)
+        {
+            TempData[TempDataKeys.Error] = infectedRefusal;
+            return Redirect($"/deposits/{depositId}/importjobs/diff");
+        }
+
         if (NotScannedRefusal(notScannedCount, confirmNotScanned) is { } refusal)
         {
             TempData[TempDataKeys.Error] = refusal;
@@ -90,7 +98,7 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         // API's side for every caller, not just this one). Every other call on this page is a single
         // round trip to one system, where cancelling on disconnect is the right default and stays on
         // the real token.
-        var result = await mediator.Send(new SendDiffImportJob(depositId, suppress), CancellationToken.None);
+        var result = await mediator.Send(new SendDiffImportJob(depositId, suppress, confirmInfected), CancellationToken.None);
         if (result.Success)
         {
             var importJobResult = result.Value;
@@ -110,6 +118,17 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
     public static string? NotScannedRefusal(int notScannedCount, bool confirmNotScanned) =>
         notScannedCount > 0 && !confirmNotScanned
             ? $"{notScannedCount} file(s) were not fully virus-scanned. Tick the box to preserve them anyway."
+            : null;
+
+    /// <summary>
+    /// #551: when the diff listed files with a virus, the checkbox asking to preserve them anyway is
+    /// required. Checked here as well as in the browser, and again by the API, which refuses the
+    /// job unless it carries the acknowledgement.
+    /// </summary>
+    /// <returns>Why the import can't run yet, or null when it can.</returns>
+    public static string? InfectedRefusal(int infectedCount, bool confirmInfected) =>
+        infectedCount > 0 && !confirmInfected
+            ? $"A virus was found in {infectedCount} file(s). Tick the box to preserve them anyway, or remove them from the deposit."
             : null;
 
     public string? ImportJobId { get; set; }

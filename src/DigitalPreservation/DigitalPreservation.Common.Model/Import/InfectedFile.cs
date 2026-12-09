@@ -1,0 +1,32 @@
+using System.Text.Json.Serialization;
+
+namespace DigitalPreservation.Common.Model.Import;
+
+/// <summary>
+/// A file in a deposit in which the virus scan found something (#551). Listed on a diff import
+/// job, for the binaries it would add or patch, and on a finished pipeline job, for every file the
+/// run scanned.
+/// </summary>
+public class InfectedFile
+{
+    /// <summary>
+    /// The binary this file would become in the repository. On an import job only; a pipeline job
+    /// has no Archival Group to place it in.
+    /// </summary>
+    [JsonPropertyName("id")]
+    [JsonPropertyOrder(1)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? Id { get; set; }
+
+    /// <summary>The file's path in the deposit, such as <c>objects/thesis.pdf</c>.</summary>
+    [JsonPropertyName("path")]
+    [JsonPropertyOrder(2)]
+    public required string Path { get; set; }
+
+    /// <summary>What the scan found, as ClamAV names it.</summary>
+    [JsonPropertyName("virusFound")]
+    [JsonPropertyOrder(3)]
+    public string? VirusFound { get; set; }
+
+    public override string ToString() => VirusFound is { Length: > 0 } ? $"{Path} ({VirusFound})" : Path;
+}
