@@ -35,11 +35,12 @@ public class InfectedConfirmationTests
         // "-" is what the page sends when the scan named nothing.
         var files = ImportJobModel.InfectedFilesShown(
             ["objects/eicar.com", "objects/unnamed.bin", ""],
-            ["Eicar-Test-Signature FOUND", "-", "x"]);
+            ["Eicar-Test-Signature FOUND", "-", "x"],
+            ["e1ca", "-", "y"]);
 
-        files.Select(f => (f.Path, f.VirusFound)).Should().Equal(
-            ("objects/eicar.com", "Eicar-Test-Signature FOUND"),
-            ("objects/unnamed.bin", null));
+        files.Select(f => (f.Path, f.VirusFound, f.Digest)).Should().Equal(
+            ("objects/eicar.com", "Eicar-Test-Signature FOUND", "e1ca"),
+            ("objects/unnamed.bin", null, null));
     }
 
     [Fact]

@@ -62,14 +62,29 @@ public class DiffInfectedTests
     }
 
     [Fact]
-    public void A_Bag_It_Path_Is_Given_Without_Its_Data_Prefix()
+    public void A_Detection_In_The_Mets_Counts_Even_When_The_Deposits_Own_Scan_Says_Clean()
     {
-        var files = new Dictionary<Uri, CombinedFile>
-        {
-            [Eicar] = File("data/objects/eicar.com", new VirusScanMetadata { Source = "ClamAV", HasVirus = true, VirusFound = "Eicar" })
-        };
+        // The METS recorded a virus; the scan log now in the deposit says nothing about it (it
+        // could have been replaced). Either saying so is enough.
+        var inDeposit = new WorkingFile { LocalPath = "objects/eicar.com", Modified = DateTime.UtcNow };
+        inDeposit.Metadata.Add(new VirusScanMetadata { Source = "ClamAV" });
+        var inMets = new WorkingFile { LocalPath = "objects/eicar.com", Modified = DateTime.UtcNow };
+        inMets.Metadata.Add(new VirusScanMetadata { Source = "METS", HasVirus = true, VirusFound = "Eicar FOUND" });
+        var files = new Dictionary<Uri, CombinedFile> { [Eicar] = new(inDeposit, inMets) };
 
-        GetDiffImportJobHandler.InfectedBinaries([Binary(Eicar)], files)![0].Path.Should().Be("objects/eicar.com");
+        var infected = GetDiffImportJobHandler.InfectedBinaries([Binary(Eicar)], files);
+
+        infected.Should().ContainSingle().Which.VirusFound.Should().Be("Eicar FOUND");
+    }
+
+    [Fact]
+    public void An_Infected_File_Carries_Its_Digest()
+    {
+        var file = File("objects/eicar.com", new VirusScanMetadata { Source = "ClamAV", HasVirus = true, VirusFound = "Eicar" });
+        file.FileInDeposit!.Digest = "e1ca";
+
+        GetDiffImportJobHandler.InfectedBinaries([Binary(Eicar)], new Dictionary<Uri, CombinedFile> { [Eicar] = file })!
+            [0].Digest.Should().Be("e1ca");
     }
 
     private static Binary Binary(Uri id) => new() { Id = id };

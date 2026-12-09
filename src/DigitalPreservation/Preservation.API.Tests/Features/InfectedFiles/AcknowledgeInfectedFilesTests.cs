@@ -20,7 +20,8 @@ public class AcknowledgeInfectedFilesTests(DatabaseFixture fixture)
 {
     private const string Eicar = "Eicar-Test-Signature FOUND";
 
-    private static InfectedFile File(string path, string? found = Eicar) => new() { Path = path, VirusFound = found };
+    private static InfectedFile File(string path, string? found = Eicar, string? digest = null) =>
+        new() { Path = path, VirusFound = found, Digest = digest };
 
     private static ResourceMutator Mutator() => new(Options.Create(new MutatorOptions
     {
@@ -38,7 +39,7 @@ public class AcknowledgeInfectedFilesTests(DatabaseFixture fixture)
     {
         var infectedNow = new List<InfectedFile> { File("objects/eicar.com"), File("objects/unnamed.bin", found: null) };
 
-        var notAsRecorded = AcknowledgeInfectedFilesHandler.NotAsRecorded(
+        var (_, notAsRecorded) = AcknowledgeInfectedFilesHandler.MatchToRecorded(
         [
             File("objects/eicar.com"), // as recorded
             File("objects/eicar.com", " Eicar-Test-Signature FOUND "), // untrimmed, as the file listing gives it
@@ -52,6 +53,70 @@ public class AcknowledgeInfectedFilesTests(DatabaseFixture fixture)
             "objects/clean.pdf (Eicar-Test-Signature FOUND)",
             "objects/eicar.com (Something.Else FOUND)",
             "objects/not-there.exe (Eicar-Test-Signature FOUND)");
+    }
+
+    [Fact]
+    public void What_Is_Acknowledged_Is_The_Content_That_Is_There_Now()
+    {
+        var infectedNow = new List<InfectedFile> { File("objects/eicar.com", digest: "e1ca") };
+
+        // No digest sent: the caller acknowledges what is there, and that is what gets recorded.
+        var (asRecorded, none) = AcknowledgeInfectedFilesHandler.MatchToRecorded([File("objects/eicar.com")], infectedNow);
+        none.Should().BeEmpty();
+        asRecorded.Should().ContainSingle().Which.Digest.Should().Be("e1ca");
+
+        // A digest sent has to be right: the UI sends the one it showed, so a file replaced since
+        // the page was drawn isn't acknowledged by the tick.
+        var (_, stale) = AcknowledgeInfectedFilesHandler.MatchToRecorded([File("objects/eicar.com", digest: "01d0")], infectedNow);
+        stale.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void An_Acknowledgement_Does_Not_Cover_Different_Content_At_The_Same_Path()
+    {
+        // The file was acknowledged, then replaced by something else in which the same generic
+        // thing is found.
+        var acknowledgements = new List<InfectedFile>
+        {
+            new() { Path = "objects/macro.doc", VirusFound = "Heuristics.OLE2.ContainsMacros FOUND", Digest = "aaaa",
+                AcknowledgedBy = new Uri("https://preservation.test/agents/alice"), Acknowledged = DateTime.UtcNow }
+        };
+        var same = File("objects/macro.doc", "Heuristics.OLE2.ContainsMacros FOUND", "aaaa");
+        var replaced = File("objects/macro.doc", "Heuristics.OLE2.ContainsMacros FOUND", "bbbb");
+
+        AcknowledgeInfectedFilesHandler.MarkAcknowledged([same], acknowledgements).Should().BeEmpty();
+        AcknowledgeInfectedFilesHandler.MarkAcknowledged([replaced], acknowledgements).Should().ContainSingle();
+        replaced.AcknowledgedBy.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_List_With_Nothing_In_It_Or_A_Null_In_It_Is_Not_Acceptable()
+    {
+        AcknowledgeInfectedFilesHandler.WhyNotAcceptable(null).Should().NotBeNull();
+        AcknowledgeInfectedFilesHandler.WhyNotAcceptable([]).Should().NotBeNull();
+        AcknowledgeInfectedFilesHandler.WhyNotAcceptable([null]).Should().Be("Every file to acknowledge needs a path.");
+        AcknowledgeInfectedFilesHandler.WhyNotAcceptable([File(" ")]).Should().Be("Every file to acknowledge needs a path.");
+        AcknowledgeInfectedFilesHandler.WhyNotAcceptable([File("objects/a.bin")]).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Many_Acknowledging_The_Same_File_At_Once_Leaves_One_Record_And_No_Error()
+    {
+        var deposit = NewDeposit();
+
+        var results = await Task.WhenAll(Enumerable.Range(1, 8).Select(async i =>
+        {
+            await using var context = fixture.CreateNewPreservationContext();
+            return await Handler(context).Record(deposit, [File("objects/eicar.com", digest: "e1ca"), File($"objects/own-{i}.bin")],
+                $"user{i}@leeds.ac.uk", TestContext.Current.CancellationToken);
+        }));
+
+        results.Should().OnlyContain(r => r.Success);
+        await using var readBack = fixture.CreateNewPreservationContext();
+        var rows = await readBack.InfectedFileAcknowledgements.Where(a => a.Deposit == deposit).ToListAsync(TestContext.Current.CancellationToken);
+        rows.Count(r => r.Path == "objects/eicar.com").Should().Be(1);
+        // Losing the race for the shared file didn't lose each caller's own.
+        rows.Should().HaveCount(9);
     }
 
     [Fact]
@@ -89,12 +154,13 @@ public class AcknowledgeInfectedFilesTests(DatabaseFixture fixture)
         await using var context = fixture.CreateNewPreservationContext();
         var before = DateTime.UtcNow.AddSeconds(-1);
 
-        var result = await Handler(context).Record(deposit, [File("objects/eicar.com", " Eicar-Test-Signature FOUND")],
+        var result = await Handler(context).Record(deposit, [File("objects/eicar.com", " Eicar-Test-Signature FOUND", "e1ca")],
             "alice@leeds.ac.uk", TestContext.Current.CancellationToken);
 
         var returned = result.Value.Should().ContainSingle().Subject;
         returned.Path.Should().Be("objects/eicar.com");
         returned.VirusFound.Should().Be(Eicar);
+        returned.Digest.Should().Be("e1ca");
         returned.AcknowledgedBy.Should().Be(new Uri("https://preservation.test/agents/alice@leeds.ac.uk"));
         returned.Acknowledged.Should().BeAfter(before);
 

@@ -475,13 +475,9 @@ public class CombinedDirectory(WorkingDirectory? directoryInDeposit, WorkingDire
     {
         foreach (var combinedFile in Files)
         {
-            if (combinedFile.GetVirusMetadata() is { HasVirus: true } virusMetadata)
+            if (combinedFile.AsInfectedFile() is { } infectedFile)
             {
-                infected.Add(new InfectedFile
-                {
-                    Path = FolderNames.RemovePathPrefix(combinedFile.LocalPath!) ?? string.Empty,
-                    VirusFound = virusMetadata.VirusFound?.Trim()
-                });
+                infected.Add(infectedFile);
             }
         }
 

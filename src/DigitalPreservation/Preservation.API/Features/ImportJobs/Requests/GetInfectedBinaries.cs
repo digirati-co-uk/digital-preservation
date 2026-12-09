@@ -2,6 +2,7 @@ using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.Import;
 using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
+using DigitalPreservation.Common.Model.Transit;
 using DigitalPreservation.Common.Model.Transit.Combined;
 using DigitalPreservation.Utils;
 using DigitalPreservation.Workspace;
@@ -41,22 +42,29 @@ public class GetInfectedBinariesHandler(WorkspaceManagerFactory workspaceManager
             return Result.FailNotNull<List<InfectedFile>>(combinedResult.ErrorCode!, combinedResult.ErrorMessage);
         }
 
-        return Result.OkNotNull(InfectedAmong(binaries, combinedResult.Value, request.Deposit.ArchivalGroup!));
+        return Result.OkNotNull(InfectedAmong(binaries, combinedResult.Value, request.Deposit.Files!));
     }
 
-    internal static List<InfectedFile> InfectedAmong(IEnumerable<Binary> binaries, CombinedDirectory combined, Uri archivalGroup)
+    /// <summary>
+    /// The binaries whose <b>origin</b> is an infected file in the deposit. By origin and not by
+    /// id, because the origin is where the Storage API copies the bytes from: a posted job can
+    /// give a binary any id in the Archival Group, so the id says nothing about what the bytes are.
+    /// </summary>
+    internal static List<InfectedFile> InfectedAmong(IEnumerable<Binary> binaries, CombinedDirectory combined, Uri depositFiles)
     {
         var infected = new List<InfectedFile>();
         foreach (var binary in binaries)
         {
-            var relativeLocalPath = binary.Id?.LocalPath.GetPathBelow(archivalGroup.LocalPath)?.UnEscapePathElementsNoHashes();
-            if (relativeLocalPath is null)
+            // LocalPath is the key, unescaped, which is also how the Storage API reads an origin.
+            // A BagIt deposit keeps its files under data/, which the combined tree leaves out.
+            var pathInDeposit = FolderNames.RemovePathPrefix(binary.Origin?.LocalPath.GetPathBelow(depositFiles.LocalPath));
+            if (pathInDeposit is null)
             {
-                continue; // not in this Archival Group: JobDoesNotBelongToDeposit refuses the job
+                continue; // not in this deposit: JobDoesNotBelongToDeposit refuses the job
             }
-            if (combined.FindFile(relativeLocalPath)?.GetVirusMetadata() is { HasVirus: true } virus)
+            if (combined.FindFile(pathInDeposit)?.AsInfectedFile(binary.Id) is { } infectedFile)
             {
-                infected.Add(new InfectedFile { Id = binary.Id, Path = relativeLocalPath, VirusFound = virus.VirusFound?.Trim() });
+                infected.Add(infectedFile);
             }
         }
         return infected;

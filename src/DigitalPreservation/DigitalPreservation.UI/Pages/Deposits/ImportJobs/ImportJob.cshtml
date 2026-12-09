@@ -115,9 +115,10 @@ ViewData["section"] = "deposits";
                             {
                                 @foreach (var file in unacknowledged)
                                 {
-                                    @* "-" stands for "the scan named nothing": an empty value would lose its place. *@
+                                    @* "-" stands for "there isn't one": an empty value would lose its place. *@
                                     <input type="hidden" name="infectedPath" value="@file.Path"/>
                                     <input type="hidden" name="infectedFound" value="@(string.IsNullOrEmpty(file.VirusFound) ? "-" : file.VirusFound)"/>
+                                    <input type="hidden" name="infectedDigest" value="@(string.IsNullOrEmpty(file.Digest) ? "-" : file.Digest)"/>
                                 }
                                 <div class="form-check mb-3">
                                     <input class="form-check-input" type="checkbox" value="true" required

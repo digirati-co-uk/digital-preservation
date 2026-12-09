@@ -26,6 +26,13 @@ public class InfectedFileAcknowledgement
     /// </summary>
     public required string VirusFound { get; set; }
 
+    /// <summary>
+    /// The file's SHA-256 when this was acknowledged. Part of what is acknowledged: different
+    /// content at the same path isn't covered, whatever is found in it. Empty when the platform
+    /// had no single digest for the file.
+    /// </summary>
+    public required string Digest { get; set; }
+
     /// <summary>The caller identity that acknowledged it.</summary>
     public required string AcknowledgedBy { get; set; }
 

@@ -42,11 +42,15 @@ public class InfectedFilesControllerTests
 
     private static readonly List<InfectedFile> Files = [new() { Path = "objects/eicar.com", VirusFound = "Eicar-Test-Signature FOUND" }];
 
-    private static IMediator Mediator(bool depositExists = true)
+    private static IMediator Mediator(bool depositExists = true, string? lockedBy = null)
     {
         var mediator = A.Fake<IMediator>();
         A.CallTo(() => mediator.Send(A<GetDeposit>._, A<CancellationToken>._)).Returns(depositExists
-            ? Result.OkNotNull<Deposit?>(new Deposit { Id = new Uri("https://preservation.test/deposits/" + DepositId) })
+            ? Result.OkNotNull<Deposit?>(new Deposit
+            {
+                Id = new Uri("https://preservation.test/deposits/" + DepositId),
+                LockedBy = lockedBy == null ? null : new Uri("https://preservation.test/agents/" + lockedBy)
+            })
             : Result.Fail<Deposit?>(ErrorCodes.NotFound, "No deposit " + DepositId));
         Acknowledged(mediator).Returns(Result.OkNotNull(Files));
         return mediator;
@@ -137,6 +141,28 @@ public class InfectedFilesControllerTests
         var mediator = Mediator();
 
         var result = await Controller(mediator, authDisabled: true).Post(DepositId, Files, TestContext.Current.CancellationToken);
+
+        Status(result).Should().Be(200);
+    }
+
+    [Fact]
+    public async Task Nobody_Acknowledges_On_A_Deposit_Somebody_Else_Has_Locked()
+    {
+        // Otherwise Bob could acknowledge on Alice's deposit, and Alice would never be asked.
+        var mediator = Mediator(lockedBy: "bob@leeds.ac.uk");
+
+        var result = await Controller(mediator, Person).Post(DepositId, Files, TestContext.Current.CancellationToken);
+
+        Status(result).Should().Be(409);
+        Acknowledged(mediator).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task The_Lock_Holder_May_Acknowledge()
+    {
+        var mediator = Mediator(lockedBy: "alice@leeds.ac.uk");
+
+        var result = await Controller(mediator, Person).Post(DepositId, Files, TestContext.Current.CancellationToken);
 
         Status(result).Should().Be(200);
     }

@@ -34,6 +34,7 @@ public class GetInfectedFileAcknowledgementsHandler(
     {
         Path = row.Path,
         VirusFound = row.VirusFound.Length > 0 ? row.VirusFound : null,
+        Digest = row.Digest.Length > 0 ? row.Digest : null,
         AcknowledgedBy = resourceMutator.GetAgentUri(row.AcknowledgedBy),
         Acknowledged = row.Acknowledged
     };

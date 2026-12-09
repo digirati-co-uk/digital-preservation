@@ -417,14 +417,9 @@ public class GetDiffImportJobHandler(
         var infected = new List<InfectedFile>();
         foreach (var binary in binaries)
         {
-            if (combinedFiles.TryGetValue(binary.Id!, out var file) && file.GetVirusMetadata() is { HasVirus: true } virus)
+            if (combinedFiles.TryGetValue(binary.Id!, out var file) && file.AsInfectedFile(binary.Id) is { } infectedFile)
             {
-                infected.Add(new InfectedFile
-                {
-                    Id = binary.Id,
-                    Path = FolderNames.RemovePathPrefix(file.LocalPath!) ?? string.Empty,
-                    VirusFound = virus.VirusFound?.Trim()
-                });
+                infected.Add(infectedFile);
             }
         }
         return infected.Count > 0 ? infected : null;

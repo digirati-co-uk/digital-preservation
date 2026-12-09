@@ -1,3 +1,4 @@
+using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.Import;
 using DigitalPreservation.Core.Auth;
 using DigitalPreservation.Core.Web;
@@ -36,7 +37,8 @@ public class InfectedFilesController(
 
     /// <summary>
     /// Acknowledge infected files: the body is a list of them, each with the <c>path</c> and
-    /// <c>virusFound</c> the diff or the pipeline job gave. A person may. A machine caller may only
+    /// <c>virusFound</c> the diff or the pipeline job gave, and its <c>digest</c> if the caller
+    /// wants to be held to the content it saw. A person may. A machine caller may only
     /// if its KnownClients entry has AllowInfectedFiles, which is off unless set.
     /// </summary>
     [HttpPost(Name = "AcknowledgeInfectedFiles")]
@@ -45,6 +47,7 @@ public class InfectedFilesController(
     [ProducesResponseType<ProblemDetails>(401, "application/json")]
     [ProducesResponseType<ProblemDetails>(403, "application/json")]
     [ProducesResponseType<ProblemDetails>(404, "application/json")]
+    [ProducesResponseType<ProblemDetails>(409, "application/json")]
     [ProducesResponseType<ProblemDetails>(422, "application/json")]
     public async Task<IActionResult> Post(
         [FromRoute] string depositId, [FromBody] List<InfectedFile> files, CancellationToken cancellationToken)
@@ -67,6 +70,12 @@ public class InfectedFilesController(
         if (depositResult.Failure)
         {
             return this.StatusResponseFromResult(depositResult);
+        }
+        // The same rule as running the import job: not on a deposit somebody else has locked.
+        // Otherwise one person could acknowledge on another's deposit, who would then never be asked.
+        if (depositResult.Value!.GetOtherLockOwner(User.GetCallerIdentity()) is { } otherLockOwner)
+        {
+            return this.ProblemFor(ErrorCodes.Conflict, "Deposit is locked by another user: " + otherLockOwner);
         }
         return this.StatusResponseFromResult(
             await mediator.Send(new AcknowledgeInfectedFiles(depositResult.Value!, files, User), cancellationToken));

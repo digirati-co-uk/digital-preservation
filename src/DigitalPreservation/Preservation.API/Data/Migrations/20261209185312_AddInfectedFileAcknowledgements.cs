@@ -21,6 +21,7 @@ namespace Preservation.API.Data.Migrations
                     deposit = table.Column<string>(type: "text", nullable: false),
                     path = table.Column<string>(type: "text", nullable: false),
                     virus_found = table.Column<string>(type: "text", nullable: false),
+                    digest = table.Column<string>(type: "text", nullable: false),
                     acknowledged_by = table.Column<string>(type: "text", nullable: false),
                     acknowledged = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
                 },
@@ -30,9 +31,9 @@ namespace Preservation.API.Data.Migrations
                 });
 
             migrationBuilder.CreateIndex(
-                name: "ix_infected_file_acknowledgements_deposit_path_virus_found",
+                name: "ix_infected_file_acknowledgements_one_per_file",
                 table: "infected_file_acknowledgements",
-                columns: new[] { "deposit", "path", "virus_found" },
+                columns: new[] { "deposit", "path", "virus_found", "digest" },
                 unique: true);
         }
 

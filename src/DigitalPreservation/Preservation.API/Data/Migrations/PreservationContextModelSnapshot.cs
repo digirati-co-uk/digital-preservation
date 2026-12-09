@@ -418,6 +418,11 @@ namespace Preservation.API.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("deposit");
 
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("digest");
+
                     b.Property<string>("Path")
                         .IsRequired()
                         .HasColumnType("text")
@@ -431,9 +436,9 @@ namespace Preservation.API.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_infected_file_acknowledgements");
 
-                    b.HasIndex("Deposit", "Path", "VirusFound")
+                    b.HasIndex("Deposit", "Path", "VirusFound", "Digest")
                         .IsUnique()
-                        .HasDatabaseName("ix_infected_file_acknowledgements_deposit_path_virus_found");
+                        .HasDatabaseName("ix_infected_file_acknowledgements_one_per_file");
 
                     b.ToTable("infected_file_acknowledgements", (string)null);
                 });

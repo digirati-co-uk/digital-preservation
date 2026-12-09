@@ -29,16 +29,25 @@ public class InfectedFile
     public string? VirusFound { get; set; }
 
     /// <summary>
+    /// The file's SHA-256. An acknowledgement is of this content: the same path with different
+    /// content, even with the same thing found in it, has to be acknowledged again.
+    /// </summary>
+    [JsonPropertyName("digest")]
+    [JsonPropertyOrder(4)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Digest { get; set; }
+
+    /// <summary>
     /// Who acknowledged that this file is to be preserved as it is, and when. Absent when nobody
     /// has: an import job that would preserve the file is then refused.
     /// </summary>
     [JsonPropertyName("acknowledgedBy")]
-    [JsonPropertyOrder(4)]
+    [JsonPropertyOrder(5)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Uri? AcknowledgedBy { get; set; }
 
     [JsonPropertyName("acknowledged")]
-    [JsonPropertyOrder(5)]
+    [JsonPropertyOrder(6)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? Acknowledged { get; set; }
 
