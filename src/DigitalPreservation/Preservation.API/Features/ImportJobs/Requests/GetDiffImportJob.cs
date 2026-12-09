@@ -423,7 +423,7 @@ public class GetDiffImportJobHandler(
                 {
                     Id = binary.Id,
                     Path = FolderNames.RemovePathPrefix(file.LocalPath!) ?? string.Empty,
-                    VirusFound = virus.VirusFound
+                    VirusFound = virus.VirusFound?.Trim()
                 });
             }
         }

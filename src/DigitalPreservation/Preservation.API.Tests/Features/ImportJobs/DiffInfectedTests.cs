@@ -22,7 +22,7 @@ public class DiffInfectedTests
     {
         var files = new Dictionary<Uri, CombinedFile>
         {
-            [Eicar] = File("objects/eicar.com", new VirusScanMetadata { Source = "ClamAV", HasVirus = true, VirusFound = "Win.Test.EICAR_HDB-1" }),
+            [Eicar] = File("objects/eicar.com", new VirusScanMetadata { Source = "ClamAV", HasVirus = true, VirusFound = " Win.Test.EICAR_HDB-1 FOUND" }),
             [Clean] = File("objects/clean.txt", new VirusScanMetadata { Source = "ClamAV" }),
             [Big] = File("objects/big.bin", new VirusScanMetadata { Source = "ClamAV", NotScanned = true, VirusFound = "Heuristics.Limits.Exceeded.MaxFileSize" }),
             [Unscanned] = File("objects/never-scanned.txt", null)
@@ -33,7 +33,8 @@ public class DiffInfectedTests
         infected.Should().ContainSingle();
         infected![0].Id.Should().Be(Eicar);
         infected[0].Path.Should().Be("objects/eicar.com");
-        infected[0].VirusFound.Should().Be("Win.Test.EICAR_HDB-1");
+        // As ClamAV's log gives it, without the leading space the reader keeps.
+        infected[0].VirusFound.Should().Be("Win.Test.EICAR_HDB-1 FOUND");
     }
 
     [Fact]

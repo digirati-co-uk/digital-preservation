@@ -480,7 +480,7 @@ public class CombinedDirectory(WorkingDirectory? directoryInDeposit, WorkingDire
                 infected.Add(new InfectedFile
                 {
                     Path = FolderNames.RemovePathPrefix(combinedFile.LocalPath!) ?? string.Empty,
-                    VirusFound = virusMetadata.VirusFound
+                    VirusFound = virusMetadata.VirusFound?.Trim()
                 });
             }
         }

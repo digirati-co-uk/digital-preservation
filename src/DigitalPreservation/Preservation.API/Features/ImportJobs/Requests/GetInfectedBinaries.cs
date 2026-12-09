@@ -56,7 +56,7 @@ public class GetInfectedBinariesHandler(WorkspaceManagerFactory workspaceManager
             }
             if (combined.FindFile(relativeLocalPath)?.GetVirusMetadata() is { HasVirus: true } virus)
             {
-                infected.Add(new InfectedFile { Id = binary.Id, Path = relativeLocalPath, VirusFound = virus.VirusFound });
+                infected.Add(new InfectedFile { Id = binary.Id, Path = relativeLocalPath, VirusFound = virus.VirusFound?.Trim() });
             }
         }
         return infected;
