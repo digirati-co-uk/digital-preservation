@@ -1,33 +1,73 @@
 {
   "name": "Leeds University Library",
-  "version": "2026-12-08-draft",
+  "version": "2026-12-09-draft",
   "restrictionAxis": {
     "label": "Protected Access Level",
     "values": [
       {
         "value": "PA1",
         "label": "Level 1",
-        "shortLabel": "PA1"
+        "shortLabel": "PA1",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-3769"
+          ],
+          "emu-irn": [
+            "5282"
+          ]
+        }
       },
       {
         "value": "PA2",
         "label": "Level 2",
-        "shortLabel": "PA2"
+        "shortLabel": "PA2",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-3770"
+          ],
+          "emu-irn": [
+            "5283"
+          ]
+        }
       },
       {
         "value": "PA3",
         "label": "Level 3",
-        "shortLabel": "PA3"
+        "shortLabel": "PA3",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-3771"
+          ],
+          "emu-irn": [
+            "5284"
+          ]
+        }
       },
       {
         "value": "PA4",
         "label": "Level 4",
-        "shortLabel": "PA4"
+        "shortLabel": "PA4",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-3772"
+          ],
+          "emu-irn": [
+            "5285"
+          ]
+        }
       },
       {
         "value": "PA-unassessed",
         "label": "Unassessed",
-        "shortLabel": "PA unassessed"
+        "shortLabel": "PA unassessed",
+        "externalIds": {
+          "emu-sprig": [
+            "SPRIG-3773"
+          ],
+          "emu-irn": [
+            "5286"
+          ]
+        }
       }
     ]
   },
@@ -83,7 +123,7 @@
         }
       },
       {
-        "value": "inc-low-risk-orphan-2039",
+        "value": "inc-low-risk-2039",
         "label": "In Copyright: Assessed - LOW RISK (Online -orphan work-2039)",
         "shortLabel": "InC low risk, orphan 2039",
         "category": "low-risk",
@@ -115,7 +155,7 @@
         }
       },
       {
-        "value": "inc-medium-risk-terminal",
+        "value": "inc-medium-risk",
         "label": "In Copyright: Assessed - MEDIUM RISK (dedicated terminal)",
         "shortLabel": "InC medium risk, terminal",
         "category": "medium-risk",
@@ -179,7 +219,7 @@
         }
       },
       {
-        "value": "inc-high-risk-orphan-2039",
+        "value": "inc-high-risk-2039",
         "label": "In Copyright: Assessed - HIGH RISK (orphan work-2039)",
         "shortLabel": "InC high risk, orphan 2039",
         "category": "high-risk",
@@ -227,7 +267,7 @@
         }
       },
       {
-        "value": "inc-contractual",
+        "value": "inc-contract",
         "label": "In Copyright (contractual restrictions apply) - HIGH RISK",
         "shortLabel": "InC contractual",
         "category": "high-risk",
@@ -242,7 +282,7 @@
         }
       },
       {
-        "value": "inc-unassessed",
+        "value": "c-unassessed",
         "label": "In Copyright: Unassessed",
         "shortLabel": "InC unassessed",
         "category": "unassessed",
@@ -258,7 +298,7 @@
         }
       },
       {
-        "value": "inc-holder-preservation",
+        "value": "inc-high-risk-preservation",
         "label": "In Copyright (holder restrictions) - HIGH RISK - PRESERVATION COPIES ONLY",
         "shortLabel": "InC holder, preservation only",
         "category": "high-risk",

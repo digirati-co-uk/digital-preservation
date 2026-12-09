@@ -113,7 +113,7 @@ public class AccessConditionsReferenceTests
         var reference = Reference();
         reference.StatementRows.Should().HaveCount(Leeds().Statements!.Values.Count);
 
-        var orphan = reference.StatementRows.Single(r => r.Statement.Value == "inc-low-risk-orphan-2039");
+        var orphan = reference.StatementRows.Single(r => r.Statement.Value == "inc-low-risk-2039");
         orphan.Category!.Value.Should().Be("low-risk");
         orphan.Rights.Should().Be(new Uri("http://rightsstatements.org/vocab/InC-RUU/1.0/"));
         orphan.Iiif!.RequiredStatement.Should().StartWith("We believe this material is still protected by copyright until 2039");
