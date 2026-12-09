@@ -359,8 +359,11 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 | Preservation | `SuppressSeedArchivalGroupEvent` | `v1.4.0` | Data only: sets `suppressed = true` on the seed event row (`id = -1`) | ✅ no schema change |
 | Preservation | `PipelineRunJobsOneActivePerDeposit` | `v1.4.0` | Unique partial index: one active pipeline run per deposit. **No clean-up step: if production already has duplicates, the migration fails and the Preservation API won't start** | ✅ once it's in place: a second active run for a deposit is refused (a 500 for the old code). **Run the pre-check below first** |
 | Preservation | `AddDownloadRequests` | `v1.4.0` | New table `download_requests` | ✅ ignores it |
+| Preservation | `AddInfectedToPipelineRunJobs` | #555, **only if it is merged before the release is cut** | Nullable column `pipeline_run_jobs.infected` (#551) | ✅ ignores it |
 
-So **rolling back leaves all six migrations in place.** Don't run any `Down` migration without a specific reason.
+**If the release includes #555, the counts above go up by one:** test runs 3 migrations (2 Storage API, 1 Preservation API) and production 7. Check the release's commits for it when the release is cut.
+
+So **rolling back leaves all of these migrations in place.** Don't run any `Down` migration without a specific reason.
 
 **Steps:**
 1. **Make the release:** tag `main` (for example `v1.5.0`). The build pushes every service's image, tagged with the commit SHA and the version.

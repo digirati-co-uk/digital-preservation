@@ -72,9 +72,11 @@ public class ProcessPipelineResult : Resource
     public string? VirusDefinition { get; set; }
 
     /// <summary>
-    /// The files in which this run's virus scan found something, with what it found (#551). Absent
-    /// when it found nothing. A run that finds a virus still ends <c>completed</c>: the scan worked.
-    /// So a caller polling for <c>completed</c> reads this as well.
+    /// The files in the deposit that had a virus recorded against them when this run finished,
+    /// with what was found (#551): this run's detections, and any already recorded by an earlier
+    /// run or the deposit's own METS. Absent when there are none. A run that finds a virus still
+    /// ends <c>completed</c>: the scan worked. So a caller polling for <c>completed</c> reads this
+    /// as well.
     /// </summary>
     [JsonPropertyOrder(521)]
     [JsonPropertyName("infected")]

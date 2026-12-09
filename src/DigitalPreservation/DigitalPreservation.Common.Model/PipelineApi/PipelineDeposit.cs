@@ -11,8 +11,10 @@ public class PipelineDeposit
     public string? Errors { get; set; }
 
     /// <summary>
-    /// Sent with a terminal status: the files in which this run's virus scan found something
-    /// (#551). Null or empty when it found nothing, or didn't scan.
+    /// Sent with a terminal status: the files in the deposit that have a virus recorded against
+    /// them when the run finishes (#551). That is what this run's scan found, and also any
+    /// detection already recorded by an earlier run or by the deposit's own METS for a file this
+    /// run didn't scan again. Null or empty when there are none.
     /// </summary>
     public List<InfectedFile>? Infected { get; set; }
 }

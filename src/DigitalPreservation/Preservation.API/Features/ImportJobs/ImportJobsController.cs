@@ -365,11 +365,6 @@ public class ImportJobsController(
         && resourcePath.IsStrictlyBelow(groupPath);
 
     /// <summary>
-    /// The refusal to return when the posted job's content is not the deposit's own - it names a
-    /// different Deposit, no Deposit at all, a different Archival Group, or binaries from outside
-    /// the deposit's file area; null when everything belongs.
-    /// </summary>
-    /// <summary>
     /// Works out which files the job would preserve have a virus, and refuses the job unless the
     /// caller may preserve them and has said so (#551). Null when the job can run.
     /// </summary>
@@ -433,6 +428,11 @@ public class ImportJobsController(
             : $"{found} To preserve them anyway, send the import job with acknowledgeInfected set to true.";
     }
 
+    /// <summary>
+    /// The refusal to return when the posted job's content is not the deposit's own - it names a
+    /// different Deposit, no Deposit at all, a different Archival Group, or binaries from outside
+    /// the deposit's file area; null when everything belongs.
+    /// </summary>
     private ActionResult? JobDoesNotBelongToDeposit(ImportJob importJob, string depositId, Deposit deposit)
     {
         string? message = null;
