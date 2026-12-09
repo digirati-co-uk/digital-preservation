@@ -222,10 +222,10 @@ test('a rights statement above counts as an input, as it does to the writer', ()
 
 test('the rights statement follows the chosen statement and goes when it is cleared', () => {
     const orphan = leeds.statements.iiif.entries.find(e => e.id === leeds.statements.values
-        .find(v => v.value === 'inc-low-risk-orphan-2039').iiif).rights;
+        .find(v => v.value === 'inc-low-risk-2039').iiif).rights;
 
     const dialogue = openDialogue({ own: { restrictions: ['PA1'], statement: 'out-of-copyright' } });
-    dialogue.choose('PA1', 'inc-low-risk-orphan-2039');
+    dialogue.choose('PA1', 'inc-low-risk-2039');
     const lines = dialogue.mets();
     assert.ok(lines.includes(element('use and reproduction', orphan)));
     assert.ok(lines.includes('<!-- computed from the statement -->'));
@@ -397,10 +397,10 @@ test("rights written from the node's own statement are not called old, and nothi
 });
 
 test('the dialogue shows the key of the statement and its identifiers in other systems', () => {
-    const sprig = leeds.statements.values.find(v => v.value === 'inc-low-risk-orphan-2039').externalIds;
-    const expected = `Key: inc-low-risk-orphan-2039 · emu-sprig: ${sprig['emu-sprig'][0]} · emu-irn: ${sprig['emu-irn'][0]}`;
-    assert.equal(openDialogue({ own: { restrictions: ['PA1'], statement: 'inc-low-risk-orphan-2039' } }).identifiers(), expected);
-    assert.equal(openDialogue({ editable: false, own: { statement: 'inc-low-risk-orphan-2039' } }).identifiers(), expected);
+    const sprig = leeds.statements.values.find(v => v.value === 'inc-low-risk-2039').externalIds;
+    const expected = `Key: inc-low-risk-2039 · emu-sprig: ${sprig['emu-sprig'][0]} · emu-irn: ${sprig['emu-irn'][0]}`;
+    assert.equal(openDialogue({ own: { restrictions: ['PA1'], statement: 'inc-low-risk-2039' } }).identifiers(), expected);
+    assert.equal(openDialogue({ editable: false, own: { statement: 'inc-low-risk-2039' } }).identifiers(), expected);
     // A statement the profile does not know still shows its key; no statement shows nothing.
     assert.equal(openDialogue({ own: { statement: 'from-elsewhere' } }).identifiers(), 'Key: from-elsewhere');
     assert.equal(openDialogue({ inherited: { statement: 'inc-low-risk' } }).identifiers(), '');
