@@ -92,25 +92,30 @@ public static class JsonLdX
     /// </summary>
     public static JsonDocument ParseFedoraJsonLd(string json)
     {
-        var root = JsonNode.Parse(json);
-        if (root is not JsonObject rootObject)
-        {
-            return JsonDocument.Parse(json);
-        }
-        var context = ReadContext(rootObject);
-        var doc = NeedsRebuild(rootObject, context)
-            ? JsonDocument.Parse(Normalise(rootObject, context, isNode: true)!.ToJsonString())
-            : JsonDocument.Parse(json);
+        // Parsed once. Most responses (all of 6.5.1's) need no change and are returned as they are;
+        // only a response that needs changing is parsed again as a JsonNode and rebuilt (#553, G2).
+        var doc = JsonDocument.Parse(json);
         try
         {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return doc;
+            }
+            var resolver = new Resolver(ReadContext(doc.RootElement));
+            if (NeedsRebuild(doc.RootElement, resolver))
+            {
+                var rebuilt = Normalise(JsonNode.Parse(json), resolver, isNode: true)!.ToJsonString();
+                doc.Dispose();
+                doc = JsonDocument.Parse(rebuilt);
+            }
             EnsureRecognised(doc.RootElement);
+            return doc;
         }
         catch
         {
             doc.Dispose();
             throw;
         }
-        return doc;
     }
 
     public static async Task<JsonDocument> ParseFedoraJsonLdAsync(Stream stream)
@@ -122,7 +127,9 @@ public static class JsonLdX
     /// <summary>Whether <see cref="ParseFedoraJsonLd"/> would rebuild this response, or parse it as it is.</summary>
     internal static bool WouldRebuild(string json)
     {
-        return JsonNode.Parse(json) is JsonObject rootObject && NeedsRebuild(rootObject, ReadContext(rootObject));
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.ValueKind == JsonValueKind.Object &&
+               NeedsRebuild(doc.RootElement, new Resolver(ReadContext(doc.RootElement)));
     }
 
     /// <summary>
@@ -130,32 +137,35 @@ public static class JsonLdX
     /// looking it up whole, then by its part before the colon. Compact IRIs in term definitions
     /// (<c>"premis:hasSize"</c>) are expanded.
     /// </summary>
-    private static Dictionary<string, string> ReadContext(JsonObject rootObject)
+    private static Dictionary<string, string> ReadContext(JsonElement root)
     {
         var raw = new Dictionary<string, string>();
-        switch (rootObject["@context"])
+        if (root.TryGetProperty("@context", out var contextElement))
         {
-            case null:
-                break;
-            case JsonObject obj:
-                AddDefinitions(obj, raw, rootObject);
-                break;
-            case JsonArray array:
-                foreach (var item in array)
-                {
-                    if (item is not JsonObject itemObject)
+            switch (contextElement.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    AddDefinitions(contextElement, raw, root);
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in contextElement.EnumerateArray())
                     {
-                        throw new FedoraJsonLdShapeException(
-                            $"The JSON-LD @context is an array containing a {Describe(item)}, which can't be read without fetching it.",
-                            rootObject);
+                        if (item.ValueKind != JsonValueKind.Object)
+                        {
+                            throw new FedoraJsonLdShapeException(
+                                $"The JSON-LD @context is an array containing a {Describe(item)}, which can't be read without fetching it.",
+                                root);
+                        }
+                        AddDefinitions(item, raw, root);
                     }
-                    AddDefinitions(itemObject, raw, rootObject);
-                }
-                break;
-            default:
-                throw new FedoraJsonLdShapeException(
-                    $"The JSON-LD @context is a {Describe(rootObject["@context"])}, not an object, so it can't be read without fetching it.",
-                    rootObject);
+                    break;
+                case JsonValueKind.Null:
+                    break;
+                default:
+                    throw new FedoraJsonLdShapeException(
+                        $"The JSON-LD @context is a {Describe(contextElement)}, not an object, so it can't be read without fetching it.",
+                        root);
+            }
         }
         var context = new Dictionary<string, string>();
         foreach (var (name, iri) in raw)
@@ -165,31 +175,33 @@ public static class JsonLdX
         return context;
     }
 
-    private static void AddDefinitions(JsonObject obj, Dictionary<string, string> into, JsonObject rootObject)
+    private static void AddDefinitions(JsonElement obj, Dictionary<string, string> into, JsonElement root)
     {
-        foreach (var (name, value) in obj)
+        foreach (var property in obj.EnumerateObject())
         {
+            var name = property.Name;
             if (name == "@vocab")
             {
                 throw new FedoraJsonLdShapeException(
                     "The JSON-LD @context sets @vocab, so bare keys can mean properties this code doesn't work out.",
-                    rootObject);
+                    root);
             }
             if (name.StartsWith('@'))
             {
                 continue;
             }
-            var iri = value switch
+            var value = property.Value;
+            var iri = value.ValueKind switch
             {
-                JsonValue v when v.TryGetValue(out string? s) => s,
-                JsonObject def when def["@id"] is JsonValue id && id.TryGetValue(out string? s) => s,
+                JsonValueKind.String => value.GetString(),
+                JsonValueKind.Object when value.TryGetProperty("@id", out var id) && id.ValueKind == JsonValueKind.String => id.GetString(),
                 _ => null
             };
             if (iri != null && iri.StartsWith('@'))
             {
                 throw new FedoraJsonLdShapeException(
                     $"The JSON-LD @context makes \"{name}\" an alias for {iri}, which this code doesn't resolve.",
-                    rootObject);
+                    root);
             }
             if (iri != null)
             {
@@ -198,12 +210,12 @@ public static class JsonLdX
         }
     }
 
-    private static string Describe(JsonNode? node) => node switch
+    private static string Describe(JsonElement element) => element.ValueKind switch
     {
-        null => "null",
-        JsonArray => "array",
-        JsonObject => "object",
-        _ => $"string or number ({node.ToJsonString()})"
+        JsonValueKind.Array => "array",
+        JsonValueKind.Object => "object",
+        JsonValueKind.Null => "null",
+        _ => $"string or number ({element.GetRawText()})"
     };
 
     private static bool IsAbsolute(string s, int colon) => s.AsSpan(colon + 1).StartsWith("//");
@@ -218,93 +230,113 @@ public static class JsonLdX
         return iri;
     }
 
-    /// <summary>The full IRI a key or a type stands for, or null if the context doesn't say.</summary>
-    private static string? Expand(string name, Dictionary<string, string> context)
-    {
-        if (name.StartsWith('@'))
-        {
-            return null;
-        }
-        if (context.TryGetValue(name, out var defined))
-        {
-            return defined;
-        }
-        var colon = name.IndexOf(':');
-        if (colon <= 0)
-        {
-            return null;
-        }
-        if (IsAbsolute(name, colon))
-        {
-            return name;
-        }
-        return context.TryGetValue(name[..colon], out var ns) ? ns + name[(colon + 1)..] : null;
-    }
-
     /// <summary>
-    /// The key a property is written under: its 6.5.1 term if it's one we read. A key that looks like
-    /// one of those terms but means something else is moved out of the way, to its full IRI.
+    /// Resolves keys and types through one response's @context. The same few keys and types repeat
+    /// on every node, so each is worked out once (a wide container has thousands of nodes).
     /// </summary>
-    private static string KeyFor(string key, Dictionary<string, string> context)
+    private sealed class Resolver(Dictionary<string, string> context)
     {
-        var iri = Expand(key, context);
-        if (iri != null && TermsByIri.TryGetValue(iri, out var term))
-        {
-            return term;
-        }
-        if (iri != null && Terms.Contains(key))
-        {
-            return iri;
-        }
-        return key;
-    }
+        private readonly Dictionary<string, string> keys = new();
+        private readonly Dictionary<string, string> types = new();
 
-    private static string TypeFor(string type, Dictionary<string, string> context)
-    {
-        var iri = Expand(type, context) ?? type;
-        foreach (var (prefix, ns) in TypePrefixes)
+        /// <summary>
+        /// The key a property is written under: its 6.5.1 term if it's one we read. A key that looks
+        /// like one of those terms but means something else is moved out of the way, to its full IRI.
+        /// </summary>
+        public string KeyFor(string key)
         {
-            if (iri.StartsWith(ns, StringComparison.Ordinal))
+            if (!keys.TryGetValue(key, out var result))
             {
-                return prefix + ":" + iri[ns.Length..];
+                var iri = Expand(key);
+                result = iri != null && TermsByIri.TryGetValue(iri, out var term) ? term
+                    : iri != null && Terms.Contains(key) ? iri
+                    : key;
+                keys[key] = result;
             }
+            return result;
         }
-        return type;
+
+        public string TypeFor(string type)
+        {
+            if (!types.TryGetValue(type, out var result))
+            {
+                var iri = Expand(type) ?? type;
+                result = type;
+                foreach (var (prefix, ns) in TypePrefixes)
+                {
+                    if (iri.StartsWith(ns, StringComparison.Ordinal))
+                    {
+                        result = prefix + ":" + iri[ns.Length..];
+                        break;
+                    }
+                }
+                types[type] = result;
+            }
+            return result;
+        }
+
+        /// <summary>The full IRI a key or a type stands for, or null if the context doesn't say.</summary>
+        private string? Expand(string name)
+        {
+            if (name.StartsWith('@'))
+            {
+                return null;
+            }
+            if (context.TryGetValue(name, out var defined))
+            {
+                return defined;
+            }
+            var colon = name.IndexOf(':');
+            if (colon <= 0)
+            {
+                return null;
+            }
+            if (IsAbsolute(name, colon))
+            {
+                return name;
+            }
+            return context.TryGetValue(name[..colon], out var ns) ? ns + name[(colon + 1)..] : null;
+        }
     }
 
-    private static bool NeedsRebuild(JsonObject node, Dictionary<string, string> context)
+    private static bool NeedsRebuild(JsonElement node, Resolver resolver)
     {
-        foreach (var (key, value) in node)
+        foreach (var property in node.EnumerateObject())
         {
-            switch (key)
+            var value = property.Value;
+            switch (property.Name)
             {
                 case "@context":
                     continue;
                 case "@graph":
-                    if (value is JsonObject)
+                    if (value.ValueKind == JsonValueKind.Object)
                     {
                         // One node, not in an array: made an array.
                         return true;
                     }
-                    if (value is JsonArray graph && graph.OfType<JsonObject>().Any(n => NeedsRebuild(n, context)))
+                    if (value.ValueKind == JsonValueKind.Array && value.EnumerateArray()
+                            .Any(n => n.ValueKind == JsonValueKind.Object && NeedsRebuild(n, resolver)))
                     {
                         return true;
                     }
                     continue;
                 case "@type":
-                    if (value is JsonValue || TypeValues(value).Any(t => TypeFor(t, context) != t))
+                    if (value.ValueKind == JsonValueKind.String ||
+                        value.ValueKind == JsonValueKind.Array && value.EnumerateArray()
+                            .Any(t => t.ValueKind == JsonValueKind.String && resolver.TypeFor(t.GetString()!) != t.GetString()))
                     {
                         return true;
                     }
                     continue;
             }
-            var newKey = KeyFor(key, context);
-            if (newKey != key)
+            var newKey = resolver.KeyFor(property.Name);
+            if (newKey != property.Name)
             {
                 return true;
             }
             // One of ours, under its term, but as a value object rather than a plain value.
-            if (Terms.Contains(newKey) && (value is JsonObject || value is JsonArray a && a.Any(i => i is JsonObject)))
+            if (Terms.Contains(newKey) && (value.ValueKind == JsonValueKind.Object ||
+                value.ValueKind == JsonValueKind.Array && value.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Object)))
             {
                 return true;
             }
@@ -312,19 +344,12 @@ public static class JsonLdX
         return false;
     }
 
-    private static IEnumerable<string> TypeValues(JsonNode? value) => value switch
-    {
-        JsonArray array => array.OfType<JsonValue>().Select(v => v.TryGetValue(out string? s) ? s : null).OfType<string>(),
-        JsonValue v when v.TryGetValue(out string? s) => [s],
-        _ => []
-    };
-
-    private static JsonNode? Normalise(JsonNode? node, Dictionary<string, string> context, bool isNode)
+    private static JsonNode? Normalise(JsonNode? node, Resolver resolver, bool isNode)
     {
         switch (node)
         {
             case JsonArray array:
-                return new JsonArray(array.Select(item => Normalise(item, context, isNode)).ToArray());
+                return new JsonArray(array.Select(item => Normalise(item, resolver, isNode)).ToArray());
 
             case JsonObject obj:
                 if (!isNode)
@@ -351,24 +376,24 @@ public static class JsonLdX
                     {
                         // Always an array: HasType enumerates it.
                         result[key] = value is JsonArray types
-                            ? new JsonArray(types.Select(t => (JsonNode?)(t is JsonValue v && v.TryGetValue(out string? s) ? JsonValue.Create(TypeFor(s, context)) : t?.DeepClone())).ToArray())
-                            : value is JsonValue one && one.TryGetValue(out string? single) ? new JsonArray(JsonValue.Create(TypeFor(single, context))) : value?.DeepClone();
+                            ? new JsonArray(types.Select(t => (JsonNode?)(t is JsonValue v && v.TryGetValue(out string? s) ? JsonValue.Create(resolver.TypeFor(s)) : t?.DeepClone())).ToArray())
+                            : value is JsonValue one && one.TryGetValue(out string? single) ? new JsonArray(JsonValue.Create(resolver.TypeFor(single))) : value?.DeepClone();
                         continue;
                     }
                     if (key == "@graph" && value is JsonObject graphNode)
                     {
-                        result[key] = new JsonArray(Normalise(graphNode, context, isNode: true));
+                        result[key] = new JsonArray(Normalise(graphNode, resolver, isNode: true));
                         continue;
                     }
-                    var newKey = KeyFor(key, context);
+                    var newKey = resolver.KeyFor(key);
                     // Never overwrite a property that is there under the term itself, or one an earlier
                     // key with the same IRI has already been renamed to: the first one wins.
-                    if (newKey != key && (obj.ContainsKey(newKey) && KeyFor(newKey, context) == newKey || result.ContainsKey(newKey)))
+                    if (newKey != key && (obj.ContainsKey(newKey) && resolver.KeyFor(newKey) == newKey || result.ContainsKey(newKey)))
                     {
                         newKey = key;
                     }
                     // @graph holds nodes; every other property holds values.
-                    result[newKey] = Normalise(value, context, isNode: key == "@graph");
+                    result[newKey] = Normalise(value, resolver, isNode: key == "@graph");
                 }
                 return result;
 

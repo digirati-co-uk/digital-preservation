@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+﻿using System.Text.Json;
 
 namespace Storage.API.Fedora.Http;
 
@@ -12,8 +12,8 @@ public class FedoraJsonLdShapeException : Exception
     {
     }
 
-    public FedoraJsonLdShapeException(string message, JsonObject root)
-        : base(message + " Keys seen: " + string.Join(", ", root.Select(p => p.Key)) + ".")
+    public FedoraJsonLdShapeException(string message, JsonElement root)
+        : base(message + " Keys seen: " + string.Join(", ", root.EnumerateObject().Select(p => p.Name)) + ".")
     {
     }
 }
