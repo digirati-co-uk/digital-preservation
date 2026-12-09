@@ -25,17 +25,21 @@ public static class JsonLdX
     /// uses for each. The response models and the code that reads containment are written against
     /// those terms.
     /// </summary>
+    private const string Created = "created";
+    private const string HasSize = "hasSize";
+    private const string HasMessageDigest = "hasMessageDigest";
+
     private static readonly Dictionary<string, string> TermsByIri = new()
     {
         ["http://purl.org/dc/elements/1.1/title"] = "title",
-        [FedoraNs + "created"] = "created",
+        [FedoraNs + Created] = Created,
         [FedoraNs + "createdBy"] = "createdBy",
         [FedoraNs + "lastModified"] = "lastModified",
         [FedoraNs + "lastModifiedBy"] = "lastModifiedBy",
         ["http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#filename"] = "filename",
         ["http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#hasMimeType"] = "hasMimeType",
-        ["http://www.loc.gov/premis/rdf/v1#hasSize"] = "hasSize",
-        ["http://www.loc.gov/premis/rdf/v1#hasMessageDigest"] = "hasMessageDigest",
+        ["http://www.loc.gov/premis/rdf/v1#" + HasSize] = HasSize,
+        ["http://www.loc.gov/premis/rdf/v1#" + HasMessageDigest] = HasMessageDigest,
         [LdpNs + "contains"] = "contains",
     };
 #pragma warning restore S5332
@@ -85,6 +89,8 @@ public static class JsonLdX
     /// <para>
     /// Not handled, because neither 6.5.1 nor 7.0.0 sends them: <c>{"@list": […]}</c> values are left
     /// as objects, and a language-tagged value is reduced to its string, losing the language.
+    /// A response whose root isn't an object (expanded JSON-LD, which is an array) is returned
+    /// unchecked; nothing asks Fedora for expanded JSON-LD.
     /// </para>
     /// <para>
     /// This is permanent, not only for the move from 6.5.1 to 7.0.0 (#547).
@@ -94,26 +100,33 @@ public static class JsonLdX
     {
         // Parsed once. Most responses (all of 6.5.1's) need no change and are returned as they are;
         // only a response that needs changing is parsed again as a JsonNode and rebuilt (#553, G2).
-        var doc = JsonDocument.Parse(json);
+        var original = JsonDocument.Parse(json);
+        JsonDocument? rebuilt = null;
         try
         {
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            if (original.RootElement.ValueKind != JsonValueKind.Object)
             {
-                return doc;
+                // Returned unchecked. Only expanded JSON-LD has a root that isn't an object (an
+                // array), and nothing asks Fedora for expanded JSON-LD.
+                return original;
             }
-            var resolver = new Resolver(ReadContext(doc.RootElement));
-            if (NeedsRebuild(doc.RootElement, resolver))
+            var resolver = new Resolver(ReadContext(original.RootElement));
+            if (NeedsRebuild(original.RootElement, resolver))
             {
-                var rebuilt = Normalise(JsonNode.Parse(json), resolver, isNode: true)!.ToJsonString();
-                doc.Dispose();
-                doc = JsonDocument.Parse(rebuilt);
+                rebuilt = JsonDocument.Parse(Normalise(JsonNode.Parse(json), resolver, isNode: true)!.ToJsonString());
             }
-            EnsureRecognised(doc.RootElement);
-            return doc;
+            var result = rebuilt ?? original;
+            EnsureRecognised(result.RootElement);
+            if (rebuilt != null)
+            {
+                original.Dispose();
+            }
+            return result;
         }
         catch
         {
-            doc.Dispose();
+            rebuilt?.Dispose();
+            original.Dispose();
             throw;
         }
     }
@@ -247,13 +260,24 @@ public static class JsonLdX
         {
             if (!keys.TryGetValue(key, out var result))
             {
-                var iri = Expand(key);
-                result = iri != null && TermsByIri.TryGetValue(iri, out var term) ? term
-                    : iri != null && Terms.Contains(key) ? iri
-                    : key;
+                result = ResolveKey(key);
                 keys[key] = result;
             }
             return result;
+        }
+
+        private string ResolveKey(string key)
+        {
+            var iri = Expand(key);
+            if (iri == null)
+            {
+                return key;
+            }
+            if (TermsByIri.TryGetValue(iri, out var term))
+            {
+                return term;
+            }
+            return Terms.Contains(key) ? iri : key;
         }
 
         public string TypeFor(string type)
@@ -299,107 +323,144 @@ public static class JsonLdX
         }
     }
 
-    private static bool NeedsRebuild(JsonElement node, Resolver resolver)
+    private static bool NeedsRebuild(JsonElement node, Resolver resolver) =>
+        node.EnumerateObject().Any(property => PropertyNeedsRebuild(property, resolver));
+
+    private static bool PropertyNeedsRebuild(JsonProperty property, Resolver resolver) => property.Name switch
     {
-        foreach (var property in node.EnumerateObject())
+        "@context" => false,
+        "@graph" => GraphNeedsRebuild(property.Value, resolver),
+        "@type" => TypesNeedRebuild(property.Value, resolver),
+        _ => ValueNeedsRebuild(property.Name, property.Value, resolver)
+    };
+
+    private static bool GraphNeedsRebuild(JsonElement graph, Resolver resolver)
+    {
+        if (graph.ValueKind == JsonValueKind.Object)
         {
-            var value = property.Value;
-            switch (property.Name)
-            {
-                case "@context":
-                    continue;
-                case "@graph":
-                    if (value.ValueKind == JsonValueKind.Object)
-                    {
-                        // One node, not in an array: made an array.
-                        return true;
-                    }
-                    if (value.ValueKind == JsonValueKind.Array && value.EnumerateArray()
-                            .Any(n => n.ValueKind == JsonValueKind.Object && NeedsRebuild(n, resolver)))
-                    {
-                        return true;
-                    }
-                    continue;
-                case "@type":
-                    if (value.ValueKind == JsonValueKind.String ||
-                        value.ValueKind == JsonValueKind.Array && value.EnumerateArray()
-                            .Any(t => t.ValueKind == JsonValueKind.String && resolver.TypeFor(t.GetString()!) != t.GetString()))
-                    {
-                        return true;
-                    }
-                    continue;
-            }
-            var newKey = resolver.KeyFor(property.Name);
-            if (newKey != property.Name)
-            {
-                return true;
-            }
-            // One of ours, under its term, but as a value object rather than a plain value.
-            if (Terms.Contains(newKey) && (value.ValueKind == JsonValueKind.Object ||
-                value.ValueKind == JsonValueKind.Array && value.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Object)))
-            {
-                return true;
-            }
+            // One node, not in an array: made an array.
+            return true;
         }
+        return graph.ValueKind == JsonValueKind.Array && graph.EnumerateArray()
+            .Any(node => node.ValueKind == JsonValueKind.Object && NeedsRebuild(node, resolver));
+    }
+
+    private static bool TypesNeedRebuild(JsonElement types, Resolver resolver)
+    {
+        if (types.ValueKind == JsonValueKind.String)
+        {
+            // One type, not in an array: made an array.
+            return true;
+        }
+        return types.ValueKind == JsonValueKind.Array && types.EnumerateArray()
+            .Any(type => type.ValueKind == JsonValueKind.String && resolver.TypeFor(type.GetString()!) != type.GetString());
+    }
+
+    private static bool ValueNeedsRebuild(string key, JsonElement value, Resolver resolver)
+    {
+        var newKey = resolver.KeyFor(key);
+        if (newKey != key)
+        {
+            return true;
+        }
+        // One of ours, under its term, but as a value object rather than a plain value.
+        return Terms.Contains(newKey) && HasObject(value);
+    }
+
+    private static bool HasObject(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Object => true,
+        JsonValueKind.Array => value.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Object),
+        _ => false
+    };
+
+    private static JsonNode? Normalise(JsonNode? node, Resolver resolver, bool isNode) => node switch
+    {
+        JsonArray array => new JsonArray(array.Select(item => Normalise(item, resolver, isNode)).ToArray()),
+        JsonObject obj when !isNode && TryUnwrap(obj, out var unwrapped) => unwrapped,
+        JsonObject obj => NormaliseObject(obj, resolver, isNode),
+        _ => node?.DeepClone()
+    };
+
+    /// <summary>
+    /// A value object or a reference, as the value of a property: <c>{"@value": v}</c> is v, and a
+    /// lone <c>{"@id": "uri"}</c> is "uri".
+    /// </summary>
+    private static bool TryUnwrap(JsonObject obj, out JsonNode? unwrapped)
+    {
+        if (obj.TryGetPropertyValue("@value", out var value))
+        {
+            unwrapped = value?.DeepClone();
+            return true;
+        }
+        if (obj.Count == 1 && obj.TryGetPropertyValue("@id", out var id))
+        {
+            unwrapped = id?.DeepClone();
+            return true;
+        }
+        unwrapped = null;
         return false;
     }
 
-    private static JsonNode? Normalise(JsonNode? node, Resolver resolver, bool isNode)
+    private static JsonObject NormaliseObject(JsonObject obj, Resolver resolver, bool isNode)
     {
-        switch (node)
+        var result = new JsonObject();
+        foreach (var (key, value) in obj)
         {
-            case JsonArray array:
-                return new JsonArray(array.Select(item => Normalise(item, resolver, isNode)).ToArray());
-
-            case JsonObject obj:
-                if (!isNode)
-                {
-                    // A value object or a reference, as the value of a property.
-                    if (obj.TryGetPropertyValue("@value", out var value))
-                    {
-                        return value?.DeepClone();
-                    }
-                    if (obj.Count == 1 && obj.TryGetPropertyValue("@id", out var id))
-                    {
-                        return id?.DeepClone();
-                    }
-                }
-                var result = new JsonObject();
-                foreach (var (key, value) in obj)
-                {
-                    if (key == "@context")
-                    {
-                        result[key] = value?.DeepClone();
-                        continue;
-                    }
-                    if (key == "@type" && isNode)
-                    {
-                        // Always an array: HasType enumerates it.
-                        result[key] = value is JsonArray types
-                            ? new JsonArray(types.Select(t => (JsonNode?)(t is JsonValue v && v.TryGetValue(out string? s) ? JsonValue.Create(resolver.TypeFor(s)) : t?.DeepClone())).ToArray())
-                            : value is JsonValue one && one.TryGetValue(out string? single) ? new JsonArray(JsonValue.Create(resolver.TypeFor(single))) : value?.DeepClone();
-                        continue;
-                    }
-                    if (key == "@graph" && value is JsonObject graphNode)
-                    {
-                        result[key] = new JsonArray(Normalise(graphNode, resolver, isNode: true));
-                        continue;
-                    }
-                    var newKey = resolver.KeyFor(key);
-                    // Never overwrite a property that is there under the term itself, or one an earlier
-                    // key with the same IRI has already been renamed to: the first one wins.
-                    if (newKey != key && (obj.ContainsKey(newKey) && resolver.KeyFor(newKey) == newKey || result.ContainsKey(newKey)))
-                    {
-                        newKey = key;
-                    }
-                    // @graph holds nodes; every other property holds values.
-                    result[newKey] = Normalise(value, resolver, isNode: key == "@graph");
-                }
-                return result;
-
-            default:
-                return node?.DeepClone();
+            switch (key)
+            {
+                case "@context":
+                    result[key] = value?.DeepClone();
+                    break;
+                case "@type" when isNode:
+                    result[key] = NormaliseTypes(value, resolver);
+                    break;
+                case "@graph":
+                    result[key] = NormaliseGraph(value, resolver);
+                    break;
+                default:
+                    result[KeyInResult(key, obj, result, resolver)] = Normalise(value, resolver, isNode: false);
+                    break;
+            }
         }
+        return result;
+    }
+
+    /// <summary>@graph holds nodes, always as an array.</summary>
+    private static JsonNode? NormaliseGraph(JsonNode? graph, Resolver resolver) => graph is JsonObject single
+        ? new JsonArray(Normalise(single, resolver, isNode: true))
+        : Normalise(graph, resolver, isNode: true);
+
+    /// <summary>@type, always as an array: HasType enumerates it.</summary>
+    private static JsonNode? NormaliseTypes(JsonNode? types, Resolver resolver) => types switch
+    {
+        JsonArray array => new JsonArray(array.Select(type => NormaliseType(type, resolver)).ToArray()),
+        JsonValue one when one.TryGetValue(out string? _) => new JsonArray(NormaliseType(one, resolver)),
+        _ => types?.DeepClone()
+    };
+
+    private static JsonNode? NormaliseType(JsonNode? type, Resolver resolver)
+    {
+        if (type is JsonValue value && value.TryGetValue(out string? name))
+        {
+            return JsonValue.Create(resolver.TypeFor(name));
+        }
+        return type?.DeepClone();
+    }
+
+    /// <summary>
+    /// Never overwrite a property that is there under the term itself, or one an earlier key with the
+    /// same IRI has already been renamed to: the first one wins.
+    /// </summary>
+    private static string KeyInResult(string key, JsonObject source, JsonObject result, Resolver resolver)
+    {
+        var newKey = resolver.KeyFor(key);
+        if (newKey == key)
+        {
+            return key;
+        }
+        var termAlreadyInSource = source.ContainsKey(newKey) && resolver.KeyFor(newKey) == newKey;
+        return termAlreadyInSource || result.ContainsKey(newKey) ? key : newKey;
     }
 
     /// <summary>
@@ -408,44 +469,59 @@ public static class JsonLdX
     /// </summary>
     private static void EnsureRecognised(JsonElement root)
     {
-        if (root.ValueKind != JsonValueKind.Object)
+        foreach (var node in NodesOf(root))
         {
-            return;
-        }
-        IEnumerable<JsonElement> nodes = root.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array
-            ? graph.EnumerateArray()
-            : [root];
-        foreach (var node in nodes)
-        {
-            if (node.ValueKind != JsonValueKind.Object)
-            {
-                throw new FedoraJsonLdShapeException(
-                    $"Fedora's JSON-LD has a {node.ValueKind} in its @graph, where a node was expected.");
-            }
-            // Every node the models read has an @id and an @type array, in both versions' responses.
-            if (!node.TryGetProperty("@id", out var nodeId) || nodeId.ValueKind != JsonValueKind.String ||
-                !node.TryGetProperty("@type", out var types) || types.ValueKind != JsonValueKind.Array)
-            {
-                var keys = string.Join(", ", node.EnumerateObject().Select(p => p.Name));
-                throw new FedoraJsonLdShapeException(
-                    $"Fedora's JSON-LD has a node with no @id or no @type, so it wasn't in a shape we recognise. Keys seen: {keys}.");
-            }
-            var missing = new List<string>();
-            if (node.HasType("fedora:Resource") && !node.TryGetProperty("created", out _))
-            {
-                missing.Add("created");
-            }
-            if (node.HasType("fedora:Binary"))
-            {
-                missing.AddRange(new[] { "hasMessageDigest", "hasSize" }.Where(t => !node.TryGetProperty(t, out _)));
-            }
-            if (missing.Count > 0)
-            {
-                var keys = string.Join(", ", node.EnumerateObject().Select(p => p.Name));
-                throw new FedoraJsonLdShapeException(
-                    $"Fedora's JSON-LD for {nodeId.GetString()} wasn't in a shape we recognise: no {string.Join(" or ", missing)} found. Keys seen: {keys}.");
-            }
+            var id = EnsureIsNode(node);
+            EnsureHasWhatTheModelsRead(node, id);
         }
     }
-}
 
+    private static IEnumerable<JsonElement> NodesOf(JsonElement root)
+    {
+        if (root.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array)
+        {
+            return graph.EnumerateArray();
+        }
+        return [root];
+    }
+
+    /// <summary>
+    /// Every node the models read has an @id and an @type array, in both versions' responses
+    /// (Storage.API.Tests/Fedora/Samples). Returns the @id.
+    /// </summary>
+    private static string EnsureIsNode(JsonElement node)
+    {
+        if (node.ValueKind != JsonValueKind.Object)
+        {
+            throw new FedoraJsonLdShapeException(
+                $"Fedora's JSON-LD has a {node.ValueKind} in its @graph, where a node was expected.");
+        }
+        if (!node.TryGetProperty("@id", out var id) || id.ValueKind != JsonValueKind.String ||
+            !node.TryGetProperty("@type", out var types) || types.ValueKind != JsonValueKind.Array)
+        {
+            throw new FedoraJsonLdShapeException(
+                $"Fedora's JSON-LD has a node with no @id or no @type, so it wasn't in a shape we recognise. Keys seen: {KeysOf(node)}.");
+        }
+        return id.GetString()!;
+    }
+
+    private static void EnsureHasWhatTheModelsRead(JsonElement node, string id)
+    {
+        var missing = new List<string>();
+        if (node.HasType("fedora:Resource") && !node.TryGetProperty(Created, out _))
+        {
+            missing.Add(Created);
+        }
+        if (node.HasType("fedora:Binary"))
+        {
+            missing.AddRange(new[] { HasMessageDigest, HasSize }.Where(term => !node.TryGetProperty(term, out _)));
+        }
+        if (missing.Count > 0)
+        {
+            throw new FedoraJsonLdShapeException(
+                $"Fedora's JSON-LD for {id} wasn't in a shape we recognise: no {string.Join(" or ", missing)} found. Keys seen: {KeysOf(node)}.");
+        }
+    }
+
+    private static string KeysOf(JsonElement node) => string.Join(", ", node.EnumerateObject().Select(p => p.Name));
+}
