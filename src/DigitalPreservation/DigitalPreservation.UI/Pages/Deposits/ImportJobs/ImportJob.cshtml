@@ -83,10 +83,11 @@ ViewData["section"] = "deposits";
                             </div>
                         }
                         var infected = Model.ImportJob.Infected ?? [];
+                        var unacknowledged = infected.Where(f => f.Acknowledged == null).ToList();
                         @if (infected.Count > 0)
                         {
-                            @* #551: a file with a virus is preserved only once a person has said so, and the
-                               API refuses the job without that. *@
+                            @* #551: a file with a virus is preserved only once someone has acknowledged it,
+                               which is recorded against the deposit. The API refuses the job otherwise. *@
                             <div class="alert alert-danger" role="alert" aria-label="infected">
                                 <p class="mb-2">
                                     <strong>☣ A virus was found in @infected.Count file(s) this import job would preserve.</strong>
@@ -95,21 +96,34 @@ ViewData["section"] = "deposits";
                                 <ul class="mb-0">
                                     @foreach (var file in infected)
                                     {
-                                        <li>@file.Path@(string.IsNullOrEmpty(file.VirusFound) ? "" : $": {file.VirusFound}")</li>
+                                        <li>
+                                            @file.Path@(string.IsNullOrEmpty(file.VirusFound) ? "" : $": {file.VirusFound}")
+                                            @if (file.Acknowledged != null)
+                                            {
+                                                <em>(acknowledged for preservation by @(file.AcknowledgedBy?.GetSlug()) on @file.Acknowledged.Value.ToString("d MMM yyyy"))</em>
+                                            }
+                                        </li>
                                     }
                                 </ul>
                             </div>
                         }
                         <form class="single-submit" method="post" asp-page-handler="ExecuteDiffDirect">
                             <input type="hidden" name="notScannedCount" value="@notScanned.Count"/>
-                            <input type="hidden" name="infectedCount" value="@infected.Count"/>
-                            @if (infected.Count > 0)
+                            @* The tick covers the files nobody has acknowledged yet, and names them. *@
+                            <input type="hidden" name="infectedCount" value="@unacknowledged.Count"/>
+                            @if (unacknowledged.Count > 0)
                             {
+                                @foreach (var file in unacknowledged)
+                                {
+                                    @* "-" stands for "the scan named nothing": an empty value would lose its place. *@
+                                    <input type="hidden" name="infectedPath" value="@file.Path"/>
+                                    <input type="hidden" name="infectedFound" value="@(string.IsNullOrEmpty(file.VirusFound) ? "-" : file.VirusFound)"/>
+                                }
                                 <div class="form-check mb-3">
                                     <input class="form-check-input" type="checkbox" value="true" required
                                            name="confirmInfected" id="confirmInfected">
                                     <label class="form-check-label" for="confirmInfected">
-                                        Preserve the @infected.Count file(s) above, in which a virus was found
+                                        Preserve the @unacknowledged.Count file(s) above, in which a virus was found
                                     </label>
                                 </div>
                             }

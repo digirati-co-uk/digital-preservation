@@ -5,7 +5,8 @@ namespace DigitalPreservation.UI.Tests.Pages;
 
 /// <summary>
 /// #551: files in which a virus was found are preserved only once a person has ticked the box. The
-/// page checks it on the server as well as in the browser, and the API checks it again.
+/// page checks it on the server as well as in the browser, records the tick against the deposit for
+/// the files it showed, and the API checks for that record when the job is sent.
 /// </summary>
 public class InfectedConfirmationTests
 {
@@ -26,5 +27,25 @@ public class InfectedConfirmationTests
     public void Nothing_Infected_Needs_No_Box()
     {
         ImportJobModel.InfectedRefusal(0, confirmInfected: false).Should().BeNull();
+    }
+
+    [Fact]
+    public void The_Tick_Covers_The_Files_The_Page_Showed_By_Name()
+    {
+        // "-" is what the page sends when the scan named nothing.
+        var files = ImportJobModel.InfectedFilesShown(
+            ["objects/eicar.com", "objects/unnamed.bin", ""],
+            ["Eicar-Test-Signature FOUND", "-", "x"]);
+
+        files.Select(f => (f.Path, f.VirusFound)).Should().Equal(
+            ("objects/eicar.com", "Eicar-Test-Signature FOUND"),
+            ("objects/unnamed.bin", null));
+    }
+
+    [Fact]
+    public void No_Files_Shown_Is_Nothing_To_Acknowledge()
+    {
+        ImportJobModel.InfectedFilesShown(null, null).Should().BeEmpty();
+        ImportJobModel.InfectedFilesShown(["objects/a.bin"], null).Should().ContainSingle().Which.VirusFound.Should().BeNull();
     }
 }

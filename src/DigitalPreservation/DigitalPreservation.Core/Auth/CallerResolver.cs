@@ -106,13 +106,13 @@ public static class CallerResolver
     }
 
     /// <summary>
-    /// Whether the calling identity may preserve a file in which the virus scan found something
-    /// (#551). A person may: they are shown the files and asked. A machine caller may only if it is
+    /// Whether the calling identity may acknowledge, for preservation, a file in which the virus
+    /// scan found something (#551). A person may: they are shown the files and asked. A machine caller may only if it is
     /// resolved from the SIGNED token and its <c>KnownClients</c> entry has
     /// <see cref="ClientProfile.AllowInfectedFiles"/>. Every other caller may not: a known client
     /// with no such setting, an unknown machine, or one identified only by the self-asserted
-    /// <c>X-Client-Identity</c> header. Being allowed is not enough on its own: the import job
-    /// also has to carry <c>acknowledgeInfected</c>.
+    /// <c>X-Client-Identity</c> header. Being allowed is not enough on its own: each file still
+    /// has to be acknowledged, by name, before an import job that includes it will run.
     /// </summary>
     public static bool MayPreserveInfectedFiles(ClaimsPrincipal user, IClientDirectory? clients)
     {

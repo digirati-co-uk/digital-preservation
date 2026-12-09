@@ -57,7 +57,13 @@ public interface IPreservationApiClient
     /// resulting version out of the published Activity Stream, for maintenance that changes how an
     /// object is recorded rather than what it holds.
     /// </summary>
-    Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, bool acknowledgeInfected, CancellationToken cancellationToken);
+    Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records that these infected files in a deposit are to be preserved as they are (#551). An
+    /// import job that includes one is refused until this has been done for it.
+    /// </summary>
+    Task<Result<List<InfectedFile>>> AcknowledgeInfectedFiles(string depositId, List<InfectedFile> files, CancellationToken cancellationToken);
     Task<Result> DeleteContainer(string path, bool requestPurge, CancellationToken cancellationToken);
     Task<Result<List<Uri>>> GetAllAgents(CancellationToken cancellationToken);
     

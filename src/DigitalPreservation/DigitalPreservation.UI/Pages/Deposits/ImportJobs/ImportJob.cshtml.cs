@@ -71,12 +71,27 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         [FromForm] int notScannedCount,
         [FromForm] bool confirmNotScanned,
         [FromForm] int infectedCount,
-        [FromForm] bool confirmInfected)
+        [FromForm] bool confirmInfected,
+        [FromForm] string[]? infectedPath,
+        [FromForm] string[]? infectedFound)
     {
         if (InfectedRefusal(infectedCount, confirmInfected) is { } infectedRefusal)
         {
             TempData[TempDataKeys.Error] = infectedRefusal;
             return Redirect($"/deposits/{depositId}/importjobs/diff");
+        }
+
+        // The tick is recorded against the deposit, for exactly the files this page showed (#551).
+        // If the deposit has another by now, the API refuses the job and the page shows it.
+        var toAcknowledge = InfectedFilesShown(infectedPath, infectedFound);
+        if (confirmInfected && toAcknowledge.Count > 0)
+        {
+            var acknowledged = await mediator.Send(new AcknowledgeInfectedFiles(depositId, toAcknowledge), CancellationToken.None);
+            if (acknowledged.Failure)
+            {
+                TempData[TempDataKeys.Error] = acknowledged.CodeAndMessage();
+                return Redirect($"/deposits/{depositId}/importjobs/diff");
+            }
         }
 
         if (NotScannedRefusal(notScannedCount, confirmNotScanned) is { } refusal)
@@ -98,7 +113,7 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         // API's side for every caller, not just this one). Every other call on this page is a single
         // round trip to one system, where cancelling on disconnect is the right default and stays on
         // the real token.
-        var result = await mediator.Send(new SendDiffImportJob(depositId, suppress, confirmInfected), CancellationToken.None);
+        var result = await mediator.Send(new SendDiffImportJob(depositId, suppress), CancellationToken.None);
         if (result.Success)
         {
             var importJobResult = result.Value;
@@ -121,15 +136,33 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
             : null;
 
     /// <summary>
-    /// #551: when the diff listed files with a virus, the checkbox asking to preserve them anyway is
-    /// required. Checked here as well as in the browser, and again by the API, which refuses the
-    /// job unless it carries the acknowledgement.
+    /// #551: when the diff listed files with a virus that nobody has acknowledged, the checkbox
+    /// asking to preserve them anyway is required. Checked here as well as in the browser, and
+    /// again by the API, which refuses a job that includes an unacknowledged infected file.
     /// </summary>
+    /// <param name="infectedCount">How many unacknowledged infected files the page showed.</param>
     /// <returns>Why the import can't run yet, or null when it can.</returns>
     public static string? InfectedRefusal(int infectedCount, bool confirmInfected) =>
         infectedCount > 0 && !confirmInfected
             ? $"A virus was found in {infectedCount} file(s). Tick the box to preserve them anyway, or remove them from the deposit."
             : null;
+
+    /// <summary>
+    /// The infected files the page showed beside the tick box, from its two parallel hidden fields:
+    /// the path, and what was found ("-" when the scan named nothing).
+    /// </summary>
+    public static List<InfectedFile> InfectedFilesShown(string[]? paths, string[]? found)
+    {
+        var files = new List<InfectedFile>();
+        for (var i = 0; i < (paths?.Length ?? 0); i++)
+        {
+            if (!string.IsNullOrWhiteSpace(paths![i]))
+            {
+                files.Add(new InfectedFile { Path = paths[i], VirusFound = found != null && i < found.Length && found[i] != "-" ? found[i] : null });
+            }
+        }
+        return files;
+    }
 
     public string? ImportJobId { get; set; }
 

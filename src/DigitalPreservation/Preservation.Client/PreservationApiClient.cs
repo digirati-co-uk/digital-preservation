@@ -233,13 +233,24 @@ public class PreservationApiClient(
             cancellationToken: cancellationToken);
     }
 
-    public async Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, bool acknowledgeInfected, CancellationToken cancellationToken)
+    public async Task<Result<List<InfectedFile>>> AcknowledgeInfectedFiles(string depositId, List<InfectedFile> files, CancellationToken cancellationToken)
+    {
+        var uri = new Uri($"/deposits/{depositId}/infectedfiles/acknowledgements", UriKind.Relative);
+        return await SendForJsonNotNull<List<InfectedFile>>(
+            () => preservationHttpClient.PostAsJsonAsync(uri, files, cancellationToken),
+            "Unable to acknowledge infected files",
+            ErrorCodes.NotFound,
+            "No resource at " + uri,
+            "Could not acknowledge infected files",
+            cancellationToken: cancellationToken);
+    }
+
+    public async Task<Result<ImportJobResult>> SendDiffImportJob(string depositId, bool suppressActivityStreamEvent, CancellationToken cancellationToken)
     {
         var importJob = new ImportJob
         {
             Id = new Uri(preservationHttpClient.BaseAddress + $"/deposits/{depositId}/importjobs/diff"),
-            SuppressActivityStreamEvent = suppressActivityStreamEvent,
-            AcknowledgeInfected = acknowledgeInfected
+            SuppressActivityStreamEvent = suppressActivityStreamEvent
         };
         var uri = new Uri($"/deposits/{depositId}/importjobs", UriKind.Relative);
         return await SendForJsonNotNull<ImportJobResult>(

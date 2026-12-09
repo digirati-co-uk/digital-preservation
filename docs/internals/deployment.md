@@ -90,7 +90,7 @@ The same sections as the Storage API, minus everything to do with serving HTTP: 
 | `Storage` | The root URI of the Storage API it calls. |
 | `ResourceMutator` | The Storage API and Preservation API roots, used to rewrite URIs in both directions as resources pass through. |
 | `Storage-AWS`, `AwsStorage` | AWS profile and region; the default deposit working bucket and health check key. |
-| `AzureAd`, `KnownClients` | As for the Storage API. A `KnownClients` entry here can also carry `AllowPipeline` (#410) and `AllowInfectedFiles` (#551). **`AllowInfectedFiles` is off unless set:** an import job from that caller that would add or patch a file with a virus is refused with `422`. Set it only for a caller that has a reason to keep infected files; it still has to send `acknowledgeInfected` on each job. People using the UI aren't governed by it: they are shown the files and have to tick a box. |
+| `AzureAd`, `KnownClients` | As for the Storage API. A `KnownClients` entry here can also carry `AllowPipeline` (#410) and `AllowInfectedFiles` (#551). **`AllowInfectedFiles` is off unless set:** that caller can't acknowledge an infected file (`POST /deposits/{id}/infectedfiles/acknowledgements` answers `403`), so an import job of its own that would add or patch a file with a virus is refused with `422`. Set it only for a caller that has a reason to keep infected files; it still has to acknowledge each file by name. A person may always acknowledge. |
 | `TokenProvider` | The registration the API uses to obtain its *own* token when calling the Storage API. |
 | `PipelineOptions` | The SNS topic ARN pipeline run requests are published to. |
 | `AccessConditions` | The standard form: a plain list of the access-restriction values a person can choose, served at `/access-conditions`; `appsettings.Example.json` shows it. `AllowMultipleAccessConditions` beside it allows several per node. |
@@ -360,8 +360,9 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 | Preservation | `PipelineRunJobsOneActivePerDeposit` | `v1.4.0` | Unique partial index: one active pipeline run per deposit. **No clean-up step: if production already has duplicates, the migration fails and the Preservation API won't start** | ✅ once it's in place: a second active run for a deposit is refused (a 500 for the old code). **Run the pre-check below first** |
 | Preservation | `AddDownloadRequests` | `v1.4.0` | New table `download_requests` | ✅ ignores it |
 | Preservation | `AddInfectedToPipelineRunJobs` | #555, **only if it is merged before the release is cut** | Nullable column `pipeline_run_jobs.infected` (#551) | ✅ ignores it |
+| Preservation | `AddInfectedFileAcknowledgements` | #555, as above | New table `infected_file_acknowledgements` (#551) | ✅ ignores it. **But old code doesn't refuse infected files at all,** so a rollback takes the check away |
 
-**If the release includes #555, the counts above go up by one:** test runs 3 migrations (2 Storage API, 1 Preservation API) and production 7. Check the release's commits for it when the release is cut.
+**If the release includes #555, the counts above go up by two:** test runs 4 migrations (2 Storage API, 2 Preservation API) and production 8. Check the release's commits for it when the release is cut.
 
 So **rolling back leaves all of these migrations in place.** Don't run any `Down` migration without a specific reason.
 

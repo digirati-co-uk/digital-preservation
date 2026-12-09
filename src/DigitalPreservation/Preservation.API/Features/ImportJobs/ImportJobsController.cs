@@ -12,6 +12,7 @@ using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Preservation.API.Features.Deposits.Requests;
 using Preservation.API.Features.ImportJobs.Requests;
+using Preservation.API.Features.InfectedFiles.Requests;
 using Preservation.API.Mutation;
 
 namespace Preservation.API.Features.ImportJobs;
@@ -43,6 +44,12 @@ public class ImportJobsController(
         if (result is { Success: true, Value: not null })
         {
             result.Value.OriginalId = GetDiffUri(depositId);
+            // Who has acknowledged each infected file, so the diff shows what would still stop it.
+            var marked = await MarkAcknowledged(result.Value, depositId, HttpContext.RequestAborted);
+            if (marked.Failure)
+            {
+                return this.StatusResponseFromResult(marked);
+            }
             logger.LogInformation("Controller returning import job: {ImportJobSummary}", result.Value.LogSummary());
         }
         else
@@ -109,9 +116,6 @@ public class ImportJobsController(
         var validationResult = await ValidateDeposit(deposit, 0);
         if (validationResult != null) return this.StatusResponseFromResult(validationResult);
         
-        // What the caller says about infected files is read before the body is replaced by a diff.
-        // The list of them never comes from the caller (#551).
-        var acknowledgeInfected = importJob.AcknowledgeInfected;
         var isDiffReference = IsPostedDiffReference(importJob, Request.Path);
         if (isDiffReference)
         {
@@ -125,7 +129,6 @@ public class ImportJobsController(
                 importJob = diffImportJobResult.Value;
                 importJob.OriginalId = GetDiffUri(depositId);
                 importJob.SuppressActivityStreamEvent = suppressActivityStreamEvent;
-                importJob.AcknowledgeInfected = acknowledgeInfected;
             }
             else
             {
@@ -365,8 +368,8 @@ public class ImportJobsController(
         && resourcePath.IsStrictlyBelow(groupPath);
 
     /// <summary>
-    /// Works out which files the job would preserve have a virus, and refuses the job unless the
-    /// caller may preserve them and has said so (#551). Null when the job can run.
+    /// Works out which files the job would preserve have a virus, and refuses the job while any of
+    /// them hasn't been acknowledged on the deposit (#551). Null when the job can run.
     /// </summary>
     private async Task<IActionResult?> RefusalForInfectedFiles(
         ImportJob importJob, Deposit deposit, string depositId, bool isDiffReference, CancellationToken cancellationToken)
@@ -383,49 +386,64 @@ public class ImportJobsController(
             }
             importJob.Infected = infectedResult.Value is { Count: > 0 } ? infectedResult.Value : null;
         }
+        if (importJob.Infected is not { Count: > 0 })
+        {
+            return null;
+        }
 
-        var mayPreserveInfected = configuration.GetValue<bool>("FeatureFlags:DisableAuth")
-            || CallerResolver.MayPreserveInfectedFiles(User, HttpContext.RequestServices?.GetService<IClientDirectory>());
-        if (InfectedRefusal(importJob.Infected, importJob.AcknowledgeInfected, mayPreserveInfected) is { } refusal)
+        var unacknowledgedResult = await MarkAcknowledged(importJob, depositId, cancellationToken);
+        if (unacknowledgedResult.Failure)
+        {
+            return this.StatusResponseFromResult(unacknowledgedResult);
+        }
+        if (InfectedRefusal(importJob.Infected, unacknowledgedResult.Value!) is { } refusal)
         {
             logger.LogWarning("{Message} (deposit {DepositId}, caller {Caller})",
                 refusal, depositId, User.GetCallerIdentity());
             return this.ProblemFor(ErrorCodes.Unprocessable, refusal);
         }
-        if (importJob.Infected is { Count: > 0 })
-        {
-            // Loudly: this is the record that someone chose to preserve them.
-            logger.LogWarning(
-                "Import job for {ArchivalGroup} from deposit {DepositId} will preserve {Count} file(s) with a virus, acknowledged by {Caller}: {Files}",
-                importJob.ArchivalGroup, depositId, importJob.Infected.Count, User.GetCallerIdentity(),
-                string.Join(", ", importJob.Infected));
-        }
-
+        // Loudly: files with a virus are about to be preserved. Who decided that is on each one.
+        logger.LogWarning(
+            "Import job for {ArchivalGroup} from deposit {DepositId}, sent by {Caller}, will preserve {Count} file(s) with a virus: {Files}",
+            importJob.ArchivalGroup, depositId, User.GetCallerIdentity(), importJob.Infected.Count,
+            string.Join(", ", importJob.Infected.Select(f => $"{f}, acknowledged by {f.AcknowledgedBy}")));
         return null;
     }
 
     /// <summary>
-    /// Why an import job that would add or patch files with a virus can't run, or null when it can
-    /// (#551). Two things are needed: the caller is allowed to preserve infected files at all, and
-    /// has said so on this job.
+    /// Sets who acknowledged each of the job's infected files, from the deposit's acknowledgements,
+    /// and gives back the ones nobody has.
     /// </summary>
-    internal static string? InfectedRefusal(List<InfectedFile>? infected, bool acknowledged, bool mayPreserveInfected)
+    private async Task<Result<List<InfectedFile>>> MarkAcknowledged(ImportJob importJob, string depositId, CancellationToken cancellationToken)
     {
-        if (infected is not { Count: > 0 })
+        if (importJob.Infected is not { Count: > 0 })
+        {
+            return Result.OkNotNull(new List<InfectedFile>());
+        }
+        var acknowledgements = await mediator.Send(new GetInfectedFileAcknowledgements(depositId), cancellationToken);
+        if (acknowledgements.Failure)
+        {
+            return acknowledgements;
+        }
+        return Result.OkNotNull(AcknowledgeInfectedFilesHandler.MarkAcknowledged(importJob.Infected, acknowledgements.Value ?? []));
+    }
+
+    /// <summary>
+    /// Why an import job that would add or patch files with a virus can't run, or null when it can
+    /// (#551): every one of them has to have been acknowledged on the deposit.
+    /// </summary>
+    internal static string? InfectedRefusal(List<InfectedFile>? infected, List<InfectedFile> unacknowledged)
+    {
+        if (infected is not { Count: > 0 } || unacknowledged.Count == 0)
         {
             return null;
         }
         const int shown = 10;
-        var files = string.Join(", ", infected.Take(shown))
-                    + (infected.Count > shown ? $", and {infected.Count - shown} more" : "");
-        var found = $"A virus was found in {infected.Count} file(s) this import job would preserve: {files}.";
-        if (!mayPreserveInfected)
-        {
-            return $"{found} This caller isn't allowed to preserve infected files. Remove or replace them in the deposit, and run the pipeline again.";
-        }
-        return acknowledged
-            ? null
-            : $"{found} To preserve them anyway, send the import job with acknowledgeInfected set to true.";
+        var files = string.Join(", ", unacknowledged.Take(shown))
+                    + (unacknowledged.Count > shown ? $", and {unacknowledged.Count - shown} more" : "");
+        return $"A virus was found in {infected.Count} file(s) this import job would preserve, and {unacknowledged.Count} of them " +
+               $"haven't been acknowledged: {files}. Remove or replace them in the deposit and run the pipeline again, or, " +
+               "to preserve them as they are, acknowledge them first: POST them to the deposit's infectedfiles/acknowledgements.";
     }
 
     /// <summary>

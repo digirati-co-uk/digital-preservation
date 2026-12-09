@@ -15,6 +15,7 @@ using Microsoft.Extensions.Options;
 using Preservation.API.Features.Deposits.Requests;
 using Preservation.API.Features.ImportJobs;
 using Preservation.API.Features.ImportJobs.Requests;
+using Preservation.API.Features.InfectedFiles.Requests;
 using Preservation.API.Mutation;
 
 namespace Preservation.API.Tests.Features.ImportJobs;
@@ -56,6 +57,9 @@ public static class ImportJobsControllerHarness
             .Returns(Result.OkNotNull(new List<ImportJobResult>()));
         // No file in the deposit has a virus, unless a test says otherwise (#551).
         A.CallTo(() => mediator.Send(A<GetInfectedBinaries>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new List<InfectedFile>()));
+        // ...and nobody has acknowledged one.
+        A.CallTo(() => mediator.Send(A<GetInfectedFileAcknowledgements>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(new List<InfectedFile>()));
         A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(new ImportJobResult

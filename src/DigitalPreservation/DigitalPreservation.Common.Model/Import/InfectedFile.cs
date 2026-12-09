@@ -4,8 +4,8 @@ namespace DigitalPreservation.Common.Model.Import;
 
 /// <summary>
 /// A file in a deposit in which the virus scan found something (#551). Listed on a diff import
-/// job, for the binaries it would add or patch, and on a finished pipeline job, for every file the
-/// run scanned.
+/// job, for the binaries it would add or patch; on a finished pipeline job; and as the deposit's
+/// acknowledgements, which are also what a caller posts to make one.
 /// </summary>
 public class InfectedFile
 {
@@ -27,6 +27,20 @@ public class InfectedFile
     [JsonPropertyName("virusFound")]
     [JsonPropertyOrder(3)]
     public string? VirusFound { get; set; }
+
+    /// <summary>
+    /// Who acknowledged that this file is to be preserved as it is, and when. Absent when nobody
+    /// has: an import job that would preserve the file is then refused.
+    /// </summary>
+    [JsonPropertyName("acknowledgedBy")]
+    [JsonPropertyOrder(4)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Uri? AcknowledgedBy { get; set; }
+
+    [JsonPropertyName("acknowledged")]
+    [JsonPropertyOrder(5)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? Acknowledged { get; set; }
 
     public override string ToString() => VirusFound is { Length: > 0 } ? $"{Path} ({VirusFound})" : Path;
 }

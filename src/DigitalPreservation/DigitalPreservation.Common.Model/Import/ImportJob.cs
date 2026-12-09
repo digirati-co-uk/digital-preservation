@@ -159,27 +159,19 @@ public class ImportJob : Resource
     public List<Uri>? NotScanned { get; set; }
 
     /// <summary>
-    /// Binaries to add or patch in which the virus scan found something, with what it found (#551).
-    /// Null when there are none. The API fills this in on a diff, and works it out again from the
-    /// deposit when a job is run, so a value sent by a caller is never trusted.
+    /// Binaries to add or patch in which the virus scan found something, with what it found, and
+    /// who has acknowledged each one, if anyone (#551). Null when there are none. Set by the API,
+    /// which works it out from the deposit on a diff and again when a job is run: a value sent by
+    /// a caller is ignored.
     /// <para>
-    /// A job that has any is refused unless the caller is allowed to preserve infected files and
-    /// has said so with <see cref="AcknowledgeInfected"/>.
+    /// A job is refused while any of them is unacknowledged. Acknowledging is done on the deposit
+    /// (<c>POST /deposits/{id}/infectedfiles/acknowledgements</c>), not here: the import job says
+    /// what changes in the repository, and nothing else.
     /// </para>
     /// </summary>
     [JsonPropertyName("infected")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<InfectedFile>? Infected { get; set; }
-
-    /// <summary>
-    /// Set by the caller, to say: preserve the <see cref="Infected"/> files anyway (#551). It only
-    /// has an effect for a caller that is allowed to, which is a person, or a machine caller whose
-    /// <c>KnownClients</c> entry has <c>AllowInfectedFiles</c>. For any other caller the job is
-    /// refused whatever this says. Ignored when the job has no infected files.
-    /// </summary>
-    [JsonPropertyName("acknowledgeInfected")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    public bool AcknowledgeInfected { get; set; }
 
     [JsonPropertyName("binariesToRename")]
     [JsonPropertyOrder(760)]

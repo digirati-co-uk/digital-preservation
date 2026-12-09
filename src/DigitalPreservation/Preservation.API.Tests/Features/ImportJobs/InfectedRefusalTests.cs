@@ -1,60 +1,66 @@
-using System.Security.Claims;
 using DigitalPreservation.Common.Model.Import;
 using DigitalPreservation.Common.Model.Results;
-using DigitalPreservation.Core.Auth;
 using FakeItEasy;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 using Preservation.API.Features.ImportJobs;
 using Preservation.API.Features.ImportJobs.Requests;
+using Preservation.API.Features.InfectedFiles.Requests;
 using static Preservation.API.Tests.Features.ImportJobs.ImportJobsControllerHarness;
 
 namespace Preservation.API.Tests.Features.ImportJobs;
 
 /// <summary>
-/// #551: an import job that would add or patch a file with a virus is refused, unless the caller is
-/// allowed to preserve infected files and has said so on the job. The default for a machine caller
-/// with no setting is to refuse.
+/// #551: an import job that would add or patch a file with a virus is refused until that file, with
+/// that detection, has been acknowledged on the deposit. The job itself carries nothing about it:
+/// whoever sends it, the answer comes from the deposit's files and the deposit's acknowledgements.
 /// </summary>
 public class InfectedRefusalTests
 {
-    private const string Script = "22222222-2222-2222-2222-222222222222";
-    private const string MalwareArchive = "33333333-3333-3333-3333-333333333333";
+    private const string Found = "Win.Test.EICAR_HDB-1";
+    private static readonly Uri Alice = new("https://preservation.test/agents/alice@leeds.ac.uk");
+    private static readonly DateTime When = new(2026, 12, 9, 18, 0, 0, DateTimeKind.Utc);
 
-    private static readonly ClientDirectory Clients = new(new Dictionary<string, ClientProfile>
+    private static InfectedFile Infected(string path = "objects/eicar.com", string? found = Found) => new()
     {
-        [Script] = new() { Name = "etheses" },
-        [MalwareArchive] = new() { Name = "malware-archive", AllowInfectedFiles = true }
-    });
+        Id = new Uri($"{ArchivalGroup}/{path}"), Path = path, VirusFound = found
+    };
 
-    private static ClaimsPrincipal Machine(string appId) =>
-        new(new ClaimsIdentity([new Claim("azp", appId)], "test"));
-
-    private static readonly ClaimsPrincipal Person =
-        new(new ClaimsIdentity([new Claim("preferred_username", "alice@leeds.ac.uk")], "test"));
-
-    private static InfectedFile Eicar() => new()
+    private static InfectedFile Acknowledgement(string path = "objects/eicar.com", string? found = Found) => new()
     {
-        Id = new Uri($"{ArchivalGroup}/objects/eicar.com"), Path = "objects/eicar.com", VirusFound = "Win.Test.EICAR_HDB-1"
+        Path = path, VirusFound = found, AcknowledgedBy = Alice, Acknowledged = When
     };
 
     /// <summary>A job posted in full, that would add the infected file.</summary>
-    private static ImportJob FullJob(bool acknowledge = false) => new()
+    private static ImportJob FullJob() => new()
     {
         Id = new Uri(DepositUri + "/importjobs/transient/1"),
         Deposit = DepositUri,
         ArchivalGroup = ArchivalGroup,
-        BinariesToAdd = [Binary("objects/eicar.com")],
-        AcknowledgeInfected = acknowledge
+        BinariesToAdd = [Binary("objects/eicar.com")]
     };
 
-    private static IMediator MediatorWithInfectedDeposit()
+    private static IMediator MediatorWith(InfectedFile[] infected, params InfectedFile[] acknowledgements)
     {
         var mediator = Mediator();
         A.CallTo(() => mediator.Send(A<GetInfectedBinaries>._, A<CancellationToken>._))
-            .Returns(Result.OkNotNull(new List<InfectedFile> { Eicar() }));
+            .ReturnsLazily(() => Result.OkNotNull(infected.ToList()));
+        A.CallTo(() => mediator.Send(A<GetInfectedFileAcknowledgements>._, A<CancellationToken>._))
+            .ReturnsLazily(() => Result.OkNotNull(acknowledgements.ToList()));
         return mediator;
     }
+
+    /// <summary>Lets the job run, as the harness does, and hands the test what was run.</summary>
+    private static void Capture(IMediator mediator, Action<ImportJob> seen) =>
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Invokes((FakeItEasy.Core.IFakeObjectCall call) => seen(call.GetArgument<ExecuteImportJob>(0)!.ImportJob))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri(DepositUri + "/importjobs/results/job-1"),
+                ImportJob = new Uri(DepositUri + "/importjobs/diff"),
+                ArchivalGroup = ArchivalGroup,
+                Status = ImportJobStates.Waiting
+            }));
 
     private static string? Refused(IActionResult result)
     {
@@ -64,130 +70,137 @@ public class InfectedRefusalTests
         return problem.Detail;
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_Client_With_No_Setting_Is_Refused_Whatever_It_Acknowledges(bool acknowledge)
-    {
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, user: Machine(Script), clients: Clients);
-
-        var result = await controller.ExecuteImportJob(DepositId, FullJob(acknowledge), TestContext.Current.CancellationToken);
-
-        Refused(result).Should().Contain("objects/eicar.com (Win.Test.EICAR_HDB-1)")
-            .And.Contain("isn't allowed to preserve infected files");
-        Executed(mediator).MustNotHaveHappened();
-    }
-
     [Fact]
-    public async Task An_Unknown_Caller_Is_Refused()
+    public async Task An_Infected_File_Nobody_Has_Acknowledged_Stops_The_Job()
     {
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, clients: Clients);
-
-        var result = await controller.ExecuteImportJob(DepositId, FullJob(acknowledge: true), TestContext.Current.CancellationToken);
-
-        Refused(result).Should().Contain("isn't allowed");
-        Executed(mediator).MustNotHaveHappened();
-    }
-
-    [Fact]
-    public async Task A_Client_With_The_Setting_Still_Has_To_Acknowledge()
-    {
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, user: Machine(MalwareArchive), clients: Clients);
+        var mediator = MediatorWith([Infected()]);
+        var controller = Controller(mediator);
 
         var result = await controller.ExecuteImportJob(DepositId, FullJob(), TestContext.Current.CancellationToken);
 
-        Refused(result).Should().Contain("acknowledgeInfected");
+        Refused(result).Should().Contain("objects/eicar.com (Win.Test.EICAR_HDB-1)")
+            .And.Contain("infectedfiles/acknowledgements");
         Executed(mediator).MustNotHaveHappened();
     }
 
     [Fact]
-    public async Task A_Client_With_The_Setting_That_Acknowledges_Goes_Ahead()
+    public async Task Once_It_Is_Acknowledged_The_Job_Goes_Ahead_Saying_Who_Did()
     {
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, user: Machine(MalwareArchive), clients: Clients);
+        var mediator = MediatorWith([Infected()], Acknowledgement());
+        var controller = Controller(mediator);
+        ImportJob? executed = null;
+        Capture(mediator, job => executed = job);
 
-        await controller.ExecuteImportJob(DepositId, FullJob(acknowledge: true), TestContext.Current.CancellationToken);
+        await controller.ExecuteImportJob(DepositId, FullJob(), TestContext.Current.CancellationToken);
 
         Executed(mediator).MustHaveHappened();
+        executed!.Infected.Should().ContainSingle().Which.AcknowledgedBy.Should().Be(Alice);
     }
 
     [Fact]
-    public async Task A_Person_Has_To_Acknowledge_And_Then_Goes_Ahead()
+    public async Task A_File_That_Turned_Up_After_The_Acknowledgement_Is_Not_Covered()
     {
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, user: Person, clients: Clients);
+        // Brian's case on #555: one file was shown and acknowledged, then another was found.
+        var mediator = MediatorWith([Infected(), Infected("objects/second.exe")], Acknowledgement());
+        var controller = Controller(mediator);
 
-        var refused = await controller.ExecuteImportJob(DepositId, FullJob(), TestContext.Current.CancellationToken);
-        Refused(refused).Should().Contain("acknowledgeInfected");
+        var result = await controller.ExecuteImportJob(DepositId, FullJob(), TestContext.Current.CancellationToken);
+
+        Refused(result).Should().Contain("2 file(s)").And.Contain("1 of them")
+            .And.Contain("objects/second.exe").And.NotContain("objects/eicar.com");
         Executed(mediator).MustNotHaveHappened();
-
-        await controller.ExecuteImportJob(DepositId, FullJob(acknowledge: true), TestContext.Current.CancellationToken);
-        Executed(mediator).MustHaveHappened();
     }
 
     [Fact]
-    public async Task The_Infected_List_A_Caller_Sends_Is_Not_Trusted()
+    public async Task An_Acknowledgement_Of_One_Detection_Does_Not_Cover_Another_In_The_Same_File()
     {
-        // The posted job says nothing is infected. The deposit says otherwise.
-        var mediator = MediatorWithInfectedDeposit();
-        var controller = Controller(mediator, user: Machine(Script), clients: Clients);
+        var mediator = MediatorWith([Infected(found: "Something.Else FOUND")], Acknowledgement());
+        var controller = Controller(mediator);
+
+        var result = await controller.ExecuteImportJob(DepositId, FullJob(), TestContext.Current.CancellationToken);
+
+        Refused(result).Should().Contain("objects/eicar.com (Something.Else FOUND)");
+    }
+
+    [Fact]
+    public async Task What_The_Posted_Job_Says_About_Infected_Files_Is_Not_Trusted()
+    {
+        // The posted job says the file is infected and already acknowledged. The deposit has no
+        // acknowledgement, and that is what counts.
+        var mediator = MediatorWith([Infected()]);
+        var controller = Controller(mediator);
         var job = FullJob();
-        job.Infected = null;
+        job.Infected = [Acknowledgement()];
 
         var result = await controller.ExecuteImportJob(DepositId, job, TestContext.Current.CancellationToken);
 
         Refused(result).Should().Contain("objects/eicar.com");
+        Executed(mediator).MustNotHaveHappened();
     }
 
     [Fact]
     public async Task A_Clean_Job_Is_Unaffected_Even_If_It_Claims_Infected_Files()
     {
         var mediator = Mediator();
-        var controller = Controller(mediator, user: Machine(Script), clients: Clients);
+        var controller = Controller(mediator);
         var job = FullJob();
-        job.Infected = [Eicar()];
+        job.Infected = [Infected()];
         ImportJob? executed = null;
-        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
-            .Invokes(call => executed = call.GetArgument<ExecuteImportJob>(0)!.ImportJob)
-            .Returns(Result.OkNotNull(new ImportJobResult
-            {
-                Id = new Uri(DepositUri + "/importjobs/results/job-1"),
-                ImportJob = new Uri(DepositUri + "/importjobs/diff"),
-                ArchivalGroup = ArchivalGroup,
-                Status = ImportJobStates.Waiting
-            }));
+        Capture(mediator, job => executed = job);
 
         await controller.ExecuteImportJob(DepositId, job, TestContext.Current.CancellationToken);
 
         executed.Should().NotBeNull();
         executed!.Infected.Should().BeNull();
+        // Nothing infected: the acknowledgements aren't read at all.
+        A.CallTo(() => mediator.Send(A<GetInfectedFileAcknowledgements>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
 
     [Fact]
-    public async Task A_Diff_Reference_Carries_The_Acknowledgement_Across_To_The_Generated_Diff()
+    public async Task A_Diff_Reference_Is_Checked_The_Same_Way_From_The_Generated_Diff()
     {
         const string path = "/deposits/" + DepositId + "/importjobs";
-        var diff = FullJob();
-        diff.Infected = [Eicar()];
+        var acknowledgements = new List<InfectedFile>();
         var mediator = Mediator();
-        A.CallTo(() => mediator.Send(A<GetDiffImportJob>._, A<CancellationToken>._)).Returns(Result.OkNotNull(diff));
-        var controller = Controller(mediator, requestPath: path,
-            urlHelper: UrlHelperReturning(DepositUri + "/importjobs/diff"), user: Person, clients: Clients);
-        ImportJob Reference(bool acknowledge) => new()
+        A.CallTo(() => mediator.Send(A<GetDiffImportJob>._, A<CancellationToken>._)).ReturnsLazily(() =>
         {
-            Id = new Uri("https://preservation.test" + path + "/diff"), AcknowledgeInfected = acknowledge
-        };
+            var diff = FullJob();
+            diff.Infected = [Infected()];
+            return Result.OkNotNull(diff);
+        });
+        A.CallTo(() => mediator.Send(A<GetInfectedFileAcknowledgements>._, A<CancellationToken>._))
+            .ReturnsLazily(() => Result.OkNotNull(acknowledgements.ToList()));
+        var controller = Controller(mediator, requestPath: path, urlHelper: UrlHelperReturning(DepositUri + "/importjobs/diff"));
+        ImportJob Reference() => new() { Id = new Uri("https://preservation.test" + path + "/diff") };
 
-        var refused = await controller.ExecuteImportJob(DepositId, Reference(false), TestContext.Current.CancellationToken);
-        Refused(refused).Should().Contain("acknowledgeInfected");
+        var refused = await controller.ExecuteImportJob(DepositId, Reference(), TestContext.Current.CancellationToken);
+        Refused(refused).Should().Contain("objects/eicar.com");
+        Executed(mediator).MustNotHaveHappened();
 
-        await controller.ExecuteImportJob(DepositId, Reference(true), TestContext.Current.CancellationToken);
+        acknowledgements.Add(Acknowledgement());
+        await controller.ExecuteImportJob(DepositId, Reference(), TestContext.Current.CancellationToken);
         Executed(mediator).MustHaveHappened();
-        // The diff already worked it out from the deposit: no second read.
+        // The diff already worked out what is infected from the deposit: no second read.
         A.CallTo(() => mediator.Send(A<GetInfectedBinaries>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task The_Diff_Shows_Who_Has_Acknowledged_Each_Infected_File()
+    {
+        var diff = FullJob();
+        diff.Infected = [Infected(), Infected("objects/second.exe")];
+        var mediator = MediatorWith([], Acknowledgement());
+        A.CallTo(() => mediator.Send(A<GetDiffImportJob>._, A<CancellationToken>._)).Returns(Result.OkNotNull(diff));
+        var controller = Controller(mediator, urlHelper: UrlHelperReturning(DepositUri + "/importjobs/diff"));
+
+        var result = await controller.GetDiffImportJob(DepositId);
+
+        var shown = result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<ImportJob>().Subject;
+        shown.Infected.Should().HaveCount(2);
+        shown.Infected![0].AcknowledgedBy.Should().Be(Alice);
+        shown.Infected[0].Acknowledged.Should().Be(When);
+        shown.Infected[1].AcknowledgedBy.Should().BeNull();
+        shown.Infected[1].Acknowledged.Should().BeNull();
     }
 
     [Fact]
@@ -195,8 +208,15 @@ public class InfectedRefusalTests
     {
         var many = Enumerable.Range(1, 13).Select(i => new InfectedFile { Path = $"objects/{i}.bin", VirusFound = "X" }).ToList();
 
-        var message = ImportJobsController.InfectedRefusal(many, acknowledged: false, mayPreserveInfected: false);
+        var message = ImportJobsController.InfectedRefusal(many, many);
 
         message.Should().Contain("13 file(s)").And.Contain("objects/10.bin (X), and 3 more").And.NotContain("objects/11.bin");
+    }
+
+    [Fact]
+    public void Nothing_Unacknowledged_Is_No_Refusal()
+    {
+        ImportJobsController.InfectedRefusal([Infected()], []).Should().BeNull();
+        ImportJobsController.InfectedRefusal(null, []).Should().BeNull();
     }
 }
