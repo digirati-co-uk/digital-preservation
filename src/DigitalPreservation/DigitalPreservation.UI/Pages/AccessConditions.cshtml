@@ -8,12 +8,13 @@
     ViewData["section"] = "access-conditions";
     var reference = Model.Reference;
     var statements = reference?.Statements;
+    var statementRows = reference?.StatementRows ?? [];
     // The statements under their categories, with any that have none (or one the profile does not list) last.
     var groups = statements == null
         ? []
         : statements.Categories
-            .Select(c => (c.Label, c.Description, Rows: reference!.StatementRows.Where(r => r.Category == c).ToList()))
-            .Append((Label: "Other", Description: (string?)null, Rows: reference!.StatementRows.Where(r => r.Category == null).ToList()))
+            .Select(c => (c.Label, c.Description, Rows: statementRows.Where(r => r.Category == c).ToList()))
+            .Append((Label: "Other", Description: null, Rows: statementRows.Where(r => r.Category == null).ToList()))
             .Where(g => g.Rows.Count > 0)
             .ToList();
 }
@@ -160,7 +161,7 @@ else
                 <div class="ac-kind">Looked up from the statement</div>
                 <div class="ac-title">Rights statement</div>
                 <p class="mb-2" id="explorerRights" aria-live="polite">-</p>
-                <div class="ac-title">Public text <span class="fw-normal text-secondary">(shown with the item as "<span id="explorerRequiredStatementLabel">@requiredStatementLabel</span>")</span></div>
+                <div class="ac-title">Public text <span class="fw-normal text-secondary">(shown with the item as &quot;<span id="explorerRequiredStatementLabel">@(requiredStatementLabel)</span>&quot;)</span></div>
                 <p class="mb-0" id="explorerRequiredStatement" aria-live="polite">-</p>
             </div>
 
