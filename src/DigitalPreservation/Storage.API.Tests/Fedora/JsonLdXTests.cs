@@ -128,6 +128,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "ldp:contains": { "@id": "http://fedora.test/fcrepo/rest/c1/only" },
               "@context": { "ldp": "http://www.w3.org/ns/ldp#" }
             }
@@ -146,6 +147,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "x:title": "Ours",
               "ex:title": "Not ours",
               "fedora:hasParent": { "@id": "http://fedora.test/fcrepo/rest/" },
@@ -166,6 +168,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "title": "The term",
               "dc:title": "The prefixed one",
               "@context": { "dc": "http://purl.org/dc/elements/1.1/" }
@@ -204,7 +207,7 @@ public class JsonLdXTests
     {
         const string json = """
             {
-              "@graph": [ { "@id": "http://fedora.test/fcrepo/rest/c1", "dc:title": "In the graph" } ],
+              "@graph": [ { "@id": "http://fedora.test/fcrepo/rest/c1", "@type": ["fedora:Container"], "dc:title": "In the graph" } ],
               "@context": { "dc": "http://purl.org/dc/elements/1.1/" }
             }
             """;
@@ -220,6 +223,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "dc:title": "First",
               "dce:title": "Second",
               "@context": { "dc": "http://purl.org/dc/elements/1.1/", "dce": "http://purl.org/dc/elements/1.1/" }
@@ -324,6 +328,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "title": "Not ours",
               "dc:title": "Ours",
               "@context": { "title": "http://example.org/title", "dc": "http://purl.org/dc/elements/1.1/" }
@@ -342,6 +347,7 @@ public class JsonLdXTests
         const string json = """
             {
               "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
               "dc:title": "Ours",
               "@context": [ { "dc": "http://purl.org/dc/elements/1.1/" }, { "ldp": "http://www.w3.org/ns/ldp#" } ]
             }
@@ -357,12 +363,12 @@ public class JsonLdXTests
     [InlineData("[ { \"dc\": \"http://purl.org/dc/elements/1.1/\" }, \"https://example.org/context.jsonld\" ]")]
     public void A_Context_That_Needs_Fetching_Fails_Loudly(string context)
     {
-        var json = $$"""{ "@id": "http://fedora.test/fcrepo/rest/c1", "dc:title": "Ours", "@context": {{context}} }""";
+        var json = $$"""{ "@id": "http://fedora.test/fcrepo/rest/c1", "@type": ["fedora:Container"], "dc:title": "Ours", "@context": {{context}} }""";
 
         var parse = () => JsonLdX.ParseFedoraJsonLd(json);
 
         parse.Should().Throw<FedoraJsonLdShapeException>()
-            .WithMessage("*@context*can't be read*Keys seen: @id, dc:title, @context*");
+            .WithMessage("*@context*can't be read*Keys seen: @id, @type, dc:title, @context*");
     }
 
     [Fact]
@@ -402,6 +408,176 @@ public class JsonLdXTests
 
         parse.Should().Throw<FedoraJsonLdShapeException>().WithMessage("*c1*no created found*when*");
     }
+
+    // ---- Recorded responses (Fedora/Samples): what each version actually sent for the same
+    // resources, compacted profile, with the host replaced. Recorded 9 December 2026 from the pinned
+    // images. They stay after 6.5.1 is retired (#547).
+
+    public static TheoryData<string> Samples651 => new()
+    {
+        "fedora-6.5.1-binary.json", "fedora-6.5.1-archival-group.json", "fedora-6.5.1-container-with-binary.json",
+        "fedora-6.5.1-container-no-children.json", "fedora-6.5.1-versions.json", "fedora-6.5.1-repository-root.json"
+    };
+
+    public static TheoryData<string> Samples700 => new()
+    {
+        "fedora-7.0.0-binary.json", "fedora-7.0.0-archival-group.json", "fedora-7.0.0-container-with-binary.json",
+        "fedora-7.0.0-container-no-children.json", "fedora-7.0.0-versions.json", "fedora-7.0.0-repository-root.json"
+    };
+
+    [Theory]
+    [MemberData(nameof(Samples651))]
+    public void A_Recorded_6_5_1_Response_Is_Not_Rebuilt(string sample)
+    {
+        // The property release D depends on: 6.5.1's responses are parsed as they are.
+        var json = Sample(sample);
+
+        JsonLdX.WouldRebuild(json).Should().BeFalse();
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+        using var original = JsonDocument.Parse(json);
+        JsonSerializer.Serialize(doc.RootElement).Should().Be(JsonSerializer.Serialize(original.RootElement));
+    }
+
+    [Theory]
+    [MemberData(nameof(Samples700))]
+    public void A_Recorded_7_0_0_Response_Is_Rebuilt_And_Recognised(string sample)
+    {
+        var json = Sample(sample);
+
+        JsonLdX.WouldRebuild(json).Should().BeTrue();
+        var parse = () => JsonLdX.ParseFedoraJsonLd(json).Dispose();
+        parse.Should().NotThrow();
+    }
+
+    [Fact]
+    public void A_Recorded_Binary_Reads_The_Same_From_Both_Versions()
+    {
+        var from651 = Read<BinaryMetadataResponse>(Sample("fedora-6.5.1-binary.json"));
+        var from700 = Read<BinaryMetadataResponse>(Sample("fedora-7.0.0-binary.json"));
+
+        from700.Digest.Should().Be(from651.Digest).And.Be("urn:sha-256:08e548c038b1608847f6285d147959da2c6632aca2cda9fd1166ec8f32b460e7");
+        from700.Size.Should().Be(from651.Size);
+        from700.ContentType.Should().Be(from651.ContentType);
+        from700.Id.Should().Be(from651.Id);
+        from700.Type.Should().Contain("fedora:Binary");
+    }
+
+    [Fact]
+    public void A_Recorded_Container_Lists_The_Same_Children_From_Both_Versions()
+    {
+        static string[] Children(string sample)
+        {
+            using var doc = JsonLdX.ParseFedoraJsonLd(Sample(sample));
+            var container = doc.RootElement.GetProperty("@graph").EnumerateArray()
+                .Single(n => n.GetProperty("@id").GetString() == "http://fedora.test/fcrepo/rest/ag/objects");
+            var contains = container.GetProperty("contains");
+            return (contains.ValueKind == JsonValueKind.Array ? contains.EnumerateArray().Select(c => c.GetString()!) : [contains.GetString()!])
+                .Order().ToArray();
+        }
+
+        Children("fedora-7.0.0-container-with-binary.json").Should()
+            .Equal(Children("fedora-6.5.1-container-with-binary.json"))
+            .And.Equal("http://fedora.test/fcrepo/rest/ag/objects/empty", "http://fedora.test/fcrepo/rest/ag/objects/page.txt");
+    }
+
+    // ---- Shapes the check must not let through (#553 review)
+
+    [Fact]
+    public void A_Single_Type_String_Is_Made_An_Array()
+    {
+        const string json = """
+            {
+              "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": "fedora:Container",
+              "@context": { "fedora": "http://fedora.info/definitions/v4/repository#" }
+            }
+            """;
+
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+
+        doc.RootElement.HasType("fedora:Container").Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Single_Type_String_Does_Not_Skip_The_Binary_Check()
+    {
+        const string json = """
+            {
+              "@id": "http://fedora.test/fcrepo/rest/ag/page.txt",
+              "@type": "fedora:Binary",
+              "@context": { "fedora": "http://fedora.info/definitions/v4/repository#" }
+            }
+            """;
+
+        var parse = () => JsonLdX.ParseFedoraJsonLd(json);
+
+        parse.Should().Throw<FedoraJsonLdShapeException>().WithMessage("*page.txt*no hasMessageDigest or hasSize found*");
+    }
+
+    [Theory]
+    [InlineData("\"id\": \"@id\"", "\"id\"")]
+    [InlineData("\"type\": \"@type\"", "\"type\"")]
+    [InlineData("\"type\": { \"@id\": \"@type\" }", "\"type\"")]
+    public void A_Context_With_Keyword_Aliases_Fails_Loudly(string alias, string name)
+    {
+        var json = $$"""
+            {
+              "id": "http://fedora.test/fcrepo/rest/ag/page.txt",
+              "type": ["fedora:Binary"],
+              "@context": { {{alias}}, "fedora": "http://fedora.info/definitions/v4/repository#" }
+            }
+            """;
+
+        var parse = () => JsonLdX.ParseFedoraJsonLd(json);
+
+        parse.Should().Throw<FedoraJsonLdShapeException>().WithMessage($"*{name} an alias for @*");
+    }
+
+    [Fact]
+    public void A_Context_With_A_Vocab_Fails_Loudly()
+    {
+        const string json = """
+            {
+              "@id": "http://fedora.test/fcrepo/rest/c1",
+              "@type": ["fedora:Container"],
+              "title": "Someone else's",
+              "@context": { "@vocab": "http://example.org/", "fedora": "http://fedora.info/definitions/v4/repository#" }
+            }
+            """;
+
+        var parse = () => JsonLdX.ParseFedoraJsonLd(json);
+
+        parse.Should().Throw<FedoraJsonLdShapeException>().WithMessage("*@vocab*");
+    }
+
+    [Theory]
+    [InlineData("""{ "@type": ["fedora:Container"], "dc:title": "No id", "@context": { "dc": "http://purl.org/dc/elements/1.1/" } }""")]
+    [InlineData("""{ "@id": "http://fedora.test/fcrepo/rest/c1", "dc:title": "No type", "@context": { "dc": "http://purl.org/dc/elements/1.1/" } }""")]
+    [InlineData("""{ "@graph": [ { "@id": "http://fedora.test/fcrepo/rest/c1", "@type": ["fedora:Container"] }, { "@id": "http://fedora.test/fcrepo/rest/c1/x" } ], "@context": {} }""")]
+    public void A_Node_With_No_Id_Or_No_Type_Fails_Loudly(string json)
+    {
+        var parse = () => JsonLdX.ParseFedoraJsonLd(json);
+
+        parse.Should().Throw<FedoraJsonLdShapeException>().WithMessage("*no @id or no @type*Keys seen*");
+    }
+
+    [Fact]
+    public void A_Single_Node_Graph_Is_Made_An_Array()
+    {
+        const string json = """
+            {
+              "@graph": { "@id": "http://fedora.test/fcrepo/rest/c1", "@type": ["fedora:Container"] },
+              "@context": {}
+            }
+            """;
+
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+
+        doc.RootElement.GetProperty("@graph").ValueKind.Should().Be(JsonValueKind.Array);
+    }
+
+    private static string Sample(string name) =>
+        File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fedora", "Samples", name));
 
     private static T Read<T>(string json)
     {

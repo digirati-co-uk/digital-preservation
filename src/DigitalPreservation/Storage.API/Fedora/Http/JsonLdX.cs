@@ -72,8 +72,19 @@ public static class JsonLdX
     /// </para>
     /// <para>
     /// A shape that can't be read fails here, with <see cref="FedoraJsonLdShapeException"/>, rather
-    /// than as an empty field later: an @context that isn't an object (a URL, or an array containing
-    /// one), a Fedora resource with no <c>created</c>, or a binary with no digest or size.
+    /// than as an empty field later:
+    /// <list type="bullet">
+    /// <item>an @context that would need fetching (a URL, or an array containing one);</item>
+    /// <item>an @context with <c>@vocab</c>, or with keyword aliases (<c>"id": "@id"</c>,
+    /// <c>"type": "@type"</c>), since bare keys then mean something this doesn't work out;</item>
+    /// <item>a node (the document, or each node in its @graph) with no @id or no @type;</item>
+    /// <item>a Fedora resource with no <c>created</c>, or a binary with no digest or size.</item>
+    /// </list>
+    /// A single @type string is made an array, and a single node in @graph a one-node array.
+    /// </para>
+    /// <para>
+    /// Not handled, because neither 6.5.1 nor 7.0.0 sends them: <c>{"@list": […]}</c> values are left
+    /// as objects, and a language-tagged value is reduced to its string, losing the language.
     /// </para>
     /// <para>
     /// This is permanent, not only for the move from 6.5.1 to 7.0.0 (#547).
@@ -108,6 +119,12 @@ public static class JsonLdX
         return ParseFedoraJsonLd(await reader.ReadToEndAsync());
     }
 
+    /// <summary>Whether <see cref="ParseFedoraJsonLd"/> would rebuild this response, or parse it as it is.</summary>
+    internal static bool WouldRebuild(string json)
+    {
+        return JsonNode.Parse(json) is JsonObject rootObject && NeedsRebuild(rootObject, ReadContext(rootObject));
+    }
+
     /// <summary>
     /// Every name the @context maps to an IRI: prefixes and terms alike, since a key is expanded by
     /// looking it up whole, then by its part before the colon. Compact IRIs in term definitions
@@ -121,7 +138,7 @@ public static class JsonLdX
             case null:
                 break;
             case JsonObject obj:
-                AddDefinitions(obj, raw);
+                AddDefinitions(obj, raw, rootObject);
                 break;
             case JsonArray array:
                 foreach (var item in array)
@@ -132,7 +149,7 @@ public static class JsonLdX
                             $"The JSON-LD @context is an array containing a {Describe(item)}, which can't be read without fetching it.",
                             rootObject);
                     }
-                    AddDefinitions(itemObject, raw);
+                    AddDefinitions(itemObject, raw, rootObject);
                 }
                 break;
             default:
@@ -148,10 +165,16 @@ public static class JsonLdX
         return context;
     }
 
-    private static void AddDefinitions(JsonObject obj, Dictionary<string, string> into)
+    private static void AddDefinitions(JsonObject obj, Dictionary<string, string> into, JsonObject rootObject)
     {
         foreach (var (name, value) in obj)
         {
+            if (name == "@vocab")
+            {
+                throw new FedoraJsonLdShapeException(
+                    "The JSON-LD @context sets @vocab, so bare keys can mean properties this code doesn't work out.",
+                    rootObject);
+            }
             if (name.StartsWith('@'))
             {
                 continue;
@@ -162,6 +185,12 @@ public static class JsonLdX
                 JsonObject def when def["@id"] is JsonValue id && id.TryGetValue(out string? s) => s,
                 _ => null
             };
+            if (iri != null && iri.StartsWith('@'))
+            {
+                throw new FedoraJsonLdShapeException(
+                    $"The JSON-LD @context makes \"{name}\" an alias for {iri}, which this code doesn't resolve.",
+                    rootObject);
+            }
             if (iri != null)
             {
                 into[name] = iri;
@@ -252,17 +281,18 @@ public static class JsonLdX
                 case "@context":
                     continue;
                 case "@graph":
-                    if (value is JsonArray graph && graph.OfType<JsonObject>().Any(n => NeedsRebuild(n, context)))
+                    if (value is JsonObject)
                     {
+                        // One node, not in an array: made an array.
                         return true;
                     }
-                    if (value is JsonObject single && NeedsRebuild(single, context))
+                    if (value is JsonArray graph && graph.OfType<JsonObject>().Any(n => NeedsRebuild(n, context)))
                     {
                         return true;
                     }
                     continue;
                 case "@type":
-                    if (TypeValues(value).Any(t => TypeFor(t, context) != t))
+                    if (value is JsonValue || TypeValues(value).Any(t => TypeFor(t, context) != t))
                     {
                         return true;
                     }
@@ -319,9 +349,15 @@ public static class JsonLdX
                     }
                     if (key == "@type" && isNode)
                     {
+                        // Always an array: HasType enumerates it.
                         result[key] = value is JsonArray types
                             ? new JsonArray(types.Select(t => (JsonNode?)(t is JsonValue v && v.TryGetValue(out string? s) ? JsonValue.Create(TypeFor(s, context)) : t?.DeepClone())).ToArray())
-                            : value is JsonValue one && one.TryGetValue(out string? single) ? JsonValue.Create(TypeFor(single, context)) : value?.DeepClone();
+                            : value is JsonValue one && one.TryGetValue(out string? single) ? new JsonArray(JsonValue.Create(TypeFor(single, context))) : value?.DeepClone();
+                        continue;
+                    }
+                    if (key == "@graph" && value is JsonObject graphNode)
+                    {
+                        result[key] = new JsonArray(Normalise(graphNode, context, isNode: true));
                         continue;
                     }
                     var newKey = KeyFor(key, context);
@@ -351,14 +387,23 @@ public static class JsonLdX
         {
             return;
         }
-        var nodes = root.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array
-            ? graph.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object)
+        IEnumerable<JsonElement> nodes = root.TryGetProperty("@graph", out var graph) && graph.ValueKind == JsonValueKind.Array
+            ? graph.EnumerateArray()
             : [root];
         foreach (var node in nodes)
         {
-            if (!node.TryGetProperty("@type", out var types) || types.ValueKind != JsonValueKind.Array)
+            if (node.ValueKind != JsonValueKind.Object)
             {
-                continue;
+                throw new FedoraJsonLdShapeException(
+                    $"Fedora's JSON-LD has a {node.ValueKind} in its @graph, where a node was expected.");
+            }
+            // Every node the models read has an @id and an @type array, in both versions' responses.
+            if (!node.TryGetProperty("@id", out var nodeId) || nodeId.ValueKind != JsonValueKind.String ||
+                !node.TryGetProperty("@type", out var types) || types.ValueKind != JsonValueKind.Array)
+            {
+                var keys = string.Join(", ", node.EnumerateObject().Select(p => p.Name));
+                throw new FedoraJsonLdShapeException(
+                    $"Fedora's JSON-LD has a node with no @id or no @type, so it wasn't in a shape we recognise. Keys seen: {keys}.");
             }
             var missing = new List<string>();
             if (node.HasType("fedora:Resource") && !node.TryGetProperty("created", out _))
@@ -371,10 +416,9 @@ public static class JsonLdX
             }
             if (missing.Count > 0)
             {
-                var id = node.TryGetProperty("@id", out var idElement) ? idElement.GetString() : "(no @id)";
                 var keys = string.Join(", ", node.EnumerateObject().Select(p => p.Name));
                 throw new FedoraJsonLdShapeException(
-                    $"Fedora's JSON-LD for {id} wasn't in a shape we recognise: no {string.Join(" or ", missing)} found. Keys seen: {keys}.");
+                    $"Fedora's JSON-LD for {nodeId.GetString()} wasn't in a shape we recognise: no {string.Join(" or ", missing)} found. Keys seen: {keys}.");
             }
         }
     }

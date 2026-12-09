@@ -1,0 +1,62 @@
+{
+  "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt",
+  "@type": [
+    "fedora:Binary",
+    "ldp:NonRDFSource",
+    "fedora:Resource",
+    "ldp:Resource"
+  ],
+  "created": "2026-12-09T16:26:12.084375Z",
+  "createdBy": "fedoraAdmin",
+  "hasFixityService": "http://fedora.test/fcrepo/rest/ag/objects/page.txt/fcr:fixity",
+  "lastModified": "2026-12-09T16:26:12.084375Z",
+  "lastModifiedBy": "fedoraAdmin",
+  "title": "Page one",
+  "filename": "",
+  "hasMimeType": "text/plain",
+  "hasMessageDigest": "urn:sha-256:08e548c038b1608847f6285d147959da2c6632aca2cda9fd1166ec8f32b460e7",
+  "hasSize": "8",
+  "@context": {
+    "hasMimeType": {
+      "@id": "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#hasMimeType"
+    },
+    "hasFixityService": {
+      "@id": "http://fedora.info/definitions/v4/repository#hasFixityService",
+      "@type": "@id"
+    },
+    "createdBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#createdBy"
+    },
+    "lastModified": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModified",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "created": {
+      "@id": "http://fedora.info/definitions/v4/repository#created",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "lastModifiedBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModifiedBy"
+    },
+    "title": {
+      "@id": "http://purl.org/dc/elements/1.1/title"
+    },
+    "hasSize": {
+      "@id": "http://www.loc.gov/premis/rdf/v1#hasSize",
+      "@type": "http://www.w3.org/2001/XMLSchema#long"
+    },
+    "hasMessageDigest": {
+      "@id": "http://www.loc.gov/premis/rdf/v1#hasMessageDigest",
+      "@type": "@id"
+    },
+    "filename": {
+      "@id": "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#filename"
+    },
+    "premis": "http://www.loc.gov/premis/rdf/v1#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "ebucore": "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#",
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "dc": "http://purl.org/dc/elements/1.1/"
+  }
+}

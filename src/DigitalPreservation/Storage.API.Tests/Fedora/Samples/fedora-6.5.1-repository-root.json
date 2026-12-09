@@ -1,0 +1,37 @@
+{
+  "@id": "http://fedora.test/fcrepo/rest/",
+  "@type": [
+    "ldp:Container",
+    "fedora:Container",
+    "ldp:RDFSource",
+    "ldp:Resource",
+    "fedora:Resource",
+    "ldp:BasicContainer",
+    "fedora:RepositoryRoot"
+  ],
+  "created": "2026-12-09T16:25:21.572849Z",
+  "hasTransactionProvider": "http://fedora.test/fcrepo/rest/fcr:tx",
+  "lastModified": "2026-12-09T16:25:21.572849Z",
+  "contains": "http://fedora.test/fcrepo/rest/ag",
+  "@context": {
+    "created": {
+      "@id": "http://fedora.info/definitions/v4/repository#created",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "hasTransactionProvider": {
+      "@id": "http://fedora.info/definitions/v4/repository#hasTransactionProvider",
+      "@type": "@id"
+    },
+    "lastModified": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModified",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "contains": {
+      "@id": "http://www.w3.org/ns/ldp#contains",
+      "@type": "@id"
+    },
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "ldp": "http://www.w3.org/ns/ldp#"
+  }
+}

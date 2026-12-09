@@ -1,0 +1,107 @@
+{
+  "@graph": [
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/objects/empty",
+      "@type": [
+        "fedora:Resource",
+        "ldp:RDFSource",
+        "fedora:Container",
+        "ldp:Container",
+        "ldp:BasicContainer",
+        "ldp:Resource"
+      ],
+      "fedora:lastModifiedBy": "fedoraAdmin",
+      "fedora:created": {
+        "@value": "2026-12-09T16:25:44.059773752Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:lastModified": {
+        "@value": "2026-12-09T16:25:44.059773752Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:createdBy": "fedoraAdmin",
+      "fedora:hasParent": {
+        "@id": "http://fedora.test/fcrepo/rest/ag/objects"
+      }
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/objects",
+      "@type": [
+        "fedora:Resource",
+        "ldp:Container",
+        "ldp:Resource",
+        "fedora:Container",
+        "ldp:BasicContainer",
+        "ldp:RDFSource"
+      ],
+      "ldp:contains": [
+        {
+          "@id": "http://fedora.test/fcrepo/rest/ag/objects/empty"
+        },
+        {
+          "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt"
+        }
+      ],
+      "fedora:createdBy": "fedoraAdmin",
+      "fedora:lastModified": {
+        "@value": "2026-12-09T16:25:43.582287313Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:created": {
+        "@value": "2026-12-09T16:25:43.582287313Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:lastModifiedBy": "fedoraAdmin",
+      "fedora:hasParent": {
+        "@id": "http://fedora.test/fcrepo/rest/ag"
+      },
+      "dc:title": "Objects"
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt",
+      "@type": [
+        "ldp:Resource",
+        "fedora:Resource",
+        "ldp:NonRDFSource",
+        "fedora:Binary",
+        "premis3:File"
+      ],
+      "premis3:size": {
+        "@value": "8",
+        "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+      },
+      "fedora:lastModifiedBy": "fedoraAdmin",
+      "fedora:created": {
+        "@value": "2026-12-09T16:26:13.129315922Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:createdBy": "fedoraAdmin",
+      "ebucore:hasMimeType": "text/plain",
+      "premis:hasMessageDigest": {
+        "@id": "urn:sha-256:08e548c038b1608847f6285d147959da2c6632aca2cda9fd1166ec8f32b460e7"
+      },
+      "fedora:hasParent": {
+        "@id": "http://fedora.test/fcrepo/rest/ag/objects"
+      },
+      "fedora:lastModified": {
+        "@value": "2026-12-09T16:26:13.129315922Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "ebucore:filename": "",
+      "dc:title": "Page one",
+      "premis:hasSize": {
+        "@value": "8",
+        "@type": "http://www.w3.org/2001/XMLSchema#long"
+      }
+    }
+  ],
+  "@context": {
+    "premis": "http://www.loc.gov/premis/rdf/v1#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "ebucore": "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#",
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "premis3": "http://www.loc.gov/premis/rdf/v3/",
+    "dc": "http://purl.org/dc/elements/1.1/"
+  }
+}
