@@ -222,5 +222,4 @@ public abstract class FedoraTransactionContractTests(FedoraFixture fedora) : Fed
 public class FedoraTransactionContract651Tests(Fedora651Fixture fedora) : FedoraTransactionContractTests(fedora);
 
 [Collection(Fedora700Collection.Name)]
-[Trait("Category", "Manual")] // See Fedora700Collection
 public class FedoraTransactionContract700Tests(Fedora700Fixture fedora) : FedoraTransactionContractTests(fedora);
