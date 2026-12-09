@@ -116,7 +116,7 @@ The top level is the standard model; everything the extension adds is under `sta
     "type": "copyright statement",             // the mods:accessCondition/@type a chosen statement is written under
     "values": [
       {
-        "value": "inc-low-risk-orphan-2039",   // the key written to METS - never change once used
+        "value": "inc-low-risk-2039",   // the key written to METS - never change once used
         "label": "In Copyright: Assessed - LOW RISK (Online -orphan work-2039)",
         "shortLabel": "InC low risk, orphan 2039",  // optional: what a row of the deposit tree shows
         "category": "low-risk",                // one of categories: its matrix column
