@@ -177,6 +177,59 @@ public class JsonLdXTests
         doc.RootElement.GetProperty("dc:title").GetString().Should().Be("The prefixed one");
     }
 
+    [Fact]
+    public void Fedora_6_5_1_Json_Ld_Is_Not_Rebuilt()
+    {
+        // 6.5.1's context has prefixes as well as terms, but none of its keys is a prefixed one we
+        // read, so nothing is unwrapped, even a value object that a rebuild would have unwrapped.
+        const string json = """
+            {
+              "@id": "http://fedora.test/fcrepo/rest/c1",
+              "created": { "@value": "2026-12-08T16:35:18Z", "@type": "http://www.w3.org/2001/XMLSchema#dateTime" },
+              "fedora:hasParent": { "@id": "http://fedora.test/fcrepo/rest/" },
+              "@context": { "created": { "@id": "http://fedora.info/definitions/v4/repository#created" }, "fedora": "http://fedora.info/definitions/v4/repository#" }
+            }
+            """;
+
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+
+        doc.RootElement.GetProperty("created").ValueKind.Should().Be(JsonValueKind.Object);
+        doc.RootElement.GetProperty("fedora:hasParent").ValueKind.Should().Be(JsonValueKind.Object);
+    }
+
+    [Fact]
+    public void A_Known_Key_Inside_A_Graph_Is_Found()
+    {
+        const string json = """
+            {
+              "@graph": [ { "@id": "http://fedora.test/fcrepo/rest/c1", "dc:title": "In the graph" } ],
+              "@context": { "dc": "http://purl.org/dc/elements/1.1/" }
+            }
+            """;
+
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+
+        doc.RootElement.GetProperty("@graph")[0].GetProperty("title").GetString().Should().Be("In the graph");
+    }
+
+    [Fact]
+    public void Of_Two_Prefixed_Keys_With_The_Same_Iri_The_First_Is_Renamed()
+    {
+        const string json = """
+            {
+              "@id": "http://fedora.test/fcrepo/rest/c1",
+              "dc:title": "First",
+              "dce:title": "Second",
+              "@context": { "dc": "http://purl.org/dc/elements/1.1/", "dce": "http://purl.org/dc/elements/1.1/" }
+            }
+            """;
+
+        using var doc = JsonLdX.ParseFedoraJsonLd(json);
+
+        doc.RootElement.GetProperty("title").GetString().Should().Be("First");
+        doc.RootElement.GetProperty("dce:title").GetString().Should().Be("Second");
+    }
+
     private static T Read<T>(string json)
     {
         using var doc = JsonLdX.ParseFedoraJsonLd(json);

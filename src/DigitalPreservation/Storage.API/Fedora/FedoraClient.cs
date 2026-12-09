@@ -918,7 +918,8 @@ internal class FedoraClient(
             throw new InvalidOperationException("Could not parse Container response");
         }
         // Fedora 6.5.1 puts the asked-for resource first in @graph; 7.0.0 doesn't promise an order (#452).
-        var askedFor = Array.FindIndex(containerAndContained, x => x.GetProperty("@id").GetString() == uri.AbsoluteUri);
+        var askedFor = Array.FindIndex(containerAndContained, x =>
+            x.TryGetProperty("@id", out var id) && id.GetString() == uri.AbsoluteUri);
         if (askedFor < 0)
         {
             throw new InvalidOperationException("The asked-for URI is not in the @graph");

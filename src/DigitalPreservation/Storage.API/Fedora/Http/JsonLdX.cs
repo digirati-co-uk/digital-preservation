@@ -20,6 +20,8 @@ public static class JsonLdX
     /// uses for each. The response models and the code that reads containment are written against
     /// those terms.
     /// </summary>
+    // S5332 ("http is insecure"): these are RDF namespace IRIs, compared as strings and never fetched.
+#pragma warning disable S5332
     private static readonly Dictionary<string, string> TermsByIri = new()
     {
         ["http://purl.org/dc/elements/1.1/title"] = "title",
@@ -33,6 +35,7 @@ public static class JsonLdX
         ["http://www.loc.gov/premis/rdf/v1#hasMessageDigest"] = "hasMessageDigest",
         ["http://www.w3.org/ns/ldp#contains"] = "contains",
     };
+#pragma warning restore S5332
 
     /// <summary>
     /// Parses a compacted JSON-LD response from Fedora into the shape Fedora 6.5.1 gives, whichever
@@ -46,8 +49,11 @@ public static class JsonLdX
     /// <para>
     /// Here a prefixed key whose IRI, resolved through the document's own @context, is one of
     /// <see cref="TermsByIri"/> is renamed to its term, and value objects are unwrapped:
-    /// <c>{"@value": v}</c> becomes v, and a reference <c>{"@id": "uri"}</c> becomes "uri". Anything
-    /// else, including 6.5.1's own output, passes through unchanged.
+    /// <c>{"@value": v}</c> becomes v, and a reference <c>{"@id": "uri"}</c> becomes "uri".
+    /// </para>
+    /// <para>
+    /// A document with no such prefixed key, anywhere in it, is parsed as it is and not rebuilt. That
+    /// includes all of 6.5.1's output: its keys are terms, so nothing in it is renamed or unwrapped.
     /// </para>
     /// </summary>
     public static JsonDocument ParseFedoraJsonLd(string json)
@@ -68,9 +74,9 @@ public static class JsonLdX
                 }
             }
         }
-        if (prefixes.Count == 0)
+        if (!HasPrefixedKnownKey(rootObject, prefixes))
         {
-            // 6.5.1, or no context at all: nothing to rename.
+            // 6.5.1 (whose keys are terms), or nothing we read: a real pass-through.
             return JsonDocument.Parse(json);
         }
         var normalised = Normalise(rootObject, prefixes, isNode: true);
@@ -81,6 +87,19 @@ public static class JsonLdX
     {
         using var reader = new StreamReader(stream);
         return ParseFedoraJsonLd(await reader.ReadToEndAsync());
+    }
+
+    private static bool HasPrefixedKnownKey(JsonNode? node, Dictionary<string, string> prefixes)
+    {
+        return node switch
+        {
+            JsonArray array => array.Any(item => HasPrefixedKnownKey(item, prefixes)),
+            JsonObject obj => obj.Any(p =>
+                p.Key != "@context" &&
+                (IriFor(p.Key, prefixes) is { } iri && TermsByIri.ContainsKey(iri) ||
+                 HasPrefixedKnownKey(p.Value, prefixes))),
+            _ => false
+        };
     }
 
     private static JsonNode? Normalise(JsonNode? node, Dictionary<string, string> prefixes, bool isNode)
@@ -111,7 +130,7 @@ public static class JsonLdX
                         result[key] = value?.DeepClone();
                         continue;
                     }
-                    var newKey = TermFor(key, prefixes, obj) ?? key;
+                    var newKey = TermFor(key, prefixes, obj, result) ?? key;
                     // @graph holds nodes; every other property holds values.
                     result[newKey] = Normalise(value, prefixes, isNode: key == "@graph");
                 }
@@ -122,7 +141,7 @@ public static class JsonLdX
         }
     }
 
-    private static string? TermFor(string key, Dictionary<string, string> prefixes, JsonObject obj)
+    private static string? IriFor(string key, Dictionary<string, string> prefixes)
     {
         if (key.StartsWith('@'))
         {
@@ -133,11 +152,17 @@ public static class JsonLdX
         {
             return null;
         }
-        if (!TermsByIri.TryGetValue(ns + key[(colon + 1)..], out var term))
+        return ns + key[(colon + 1)..];
+    }
+
+    private static string? TermFor(string key, Dictionary<string, string> prefixes, JsonObject source, JsonObject result)
+    {
+        if (IriFor(key, prefixes) is not { } iri || !TermsByIri.TryGetValue(iri, out var term))
         {
             return null;
         }
-        // Never overwrite a property that is already there under the term itself.
-        return obj.ContainsKey(term) ? null : term;
+        // Never overwrite a property that is there under the term itself, in the source, or one that
+        // an earlier key with the same IRI has already been renamed to: the first one wins.
+        return source.ContainsKey(term) || result.ContainsKey(term) ? null : term;
     }
 }
