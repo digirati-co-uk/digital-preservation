@@ -464,8 +464,10 @@
                                     {
                                         <tr>
                                             <td aria-label="td-job-id">@result.JobId</td>
-                                            <td aria-label="td-status">
-                                                @result.Status
+                                            <td>
+                                                @* The label is on an element holding the status alone: the e2e suite reads its text
+                                                   and compares it exactly ("completed"). *@
+                                                <span aria-label="td-status">@result.Status</span>
                                                 @if (result.Infected is { Count: > 0 })
                                                 {
                                                     @* #551: a run that finds a virus still ends completed. *@
