@@ -1,0 +1,38 @@
+{
+  "@id": "http://fedora.test/fcrepo/rest/ag/fcr:versions",
+  "ldp:contains": [
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162544"
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162543"
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162613"
+    }
+  ],
+  "fedora:lastModified": {
+    "@value": "2026-12-09T16:25:43.370105021Z",
+    "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+  },
+  "fedora:lastModifiedBy": "fedoraAdmin",
+  "@type": [
+    "ldp:RDFSource",
+    "ldp:Resource",
+    "ldp:Container"
+  ],
+  "fedora:created": {
+    "@value": "2026-12-09T16:25:43.370105021Z",
+    "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+  },
+  "memento:original": {
+    "@id": "http://fedora.test/fcrepo/rest/ag"
+  },
+  "fedora:createdBy": "fedoraAdmin",
+  "@context": {
+    "memento": "http://mementoweb.org/ns#",
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#"
+  }
+}

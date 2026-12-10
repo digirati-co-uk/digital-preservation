@@ -1,0 +1,68 @@
+{
+  "@graph": [
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag",
+      "@type": [
+        "fedora:Resource",
+        "ldp:BasicContainer",
+        "ldp:RDFSource",
+        "ldp:Resource",
+        "ldp:Container",
+        "fedora:Container"
+      ],
+      "created": "2026-12-09T16:25:41.707926Z",
+      "createdBy": "fedoraAdmin",
+      "lastModified": "2026-12-09T16:25:41.707926Z",
+      "lastModifiedBy": "fedoraAdmin",
+      "title": "An archival group",
+      "contains": "http://fedora.test/fcrepo/rest/ag/objects"
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/objects",
+      "@type": [
+        "ldp:BasicContainer",
+        "ldp:Resource",
+        "ldp:Container",
+        "fedora:Container",
+        "fedora:Resource",
+        "ldp:RDFSource"
+      ],
+      "created": "2026-12-09T16:25:41.914376Z",
+      "createdBy": "fedoraAdmin",
+      "lastModified": "2026-12-09T16:25:41.914376Z",
+      "lastModifiedBy": "fedoraAdmin",
+      "title": "Objects",
+      "contains": [
+        "http://fedora.test/fcrepo/rest/ag/objects/empty",
+        "http://fedora.test/fcrepo/rest/ag/objects/page.txt"
+      ]
+    }
+  ],
+  "@context": {
+    "title": {
+      "@id": "http://purl.org/dc/elements/1.1/title"
+    },
+    "contains": {
+      "@id": "http://www.w3.org/ns/ldp#contains",
+      "@type": "@id"
+    },
+    "createdBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#createdBy"
+    },
+    "lastModified": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModified",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "created": {
+      "@id": "http://fedora.info/definitions/v4/repository#created",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "lastModifiedBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModifiedBy"
+    },
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "dc": "http://purl.org/dc/elements/1.1/"
+  }
+}
