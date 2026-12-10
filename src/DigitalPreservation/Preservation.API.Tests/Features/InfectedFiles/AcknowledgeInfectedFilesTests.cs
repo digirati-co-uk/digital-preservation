@@ -90,6 +90,23 @@ public class AcknowledgeInfectedFilesTests(DatabaseFixture fixture)
     }
 
     [Fact]
+    public void A_File_Whose_Content_Is_Not_Pinned_Down_Cannot_Be_Acknowledged()
+    {
+        // Infected according to the METS, but replaced in the deposit since: the deposit and the
+        // METS disagree on the digest, so the file has no single digest.
+        var infectedNow = new List<InfectedFile> { File("objects/eicar.com", digest: null), File("objects/other.exe", digest: "0be7") };
+
+        var (asRecorded, notAsRecorded) = AcknowledgeInfectedFilesHandler.MatchToRecorded(
+            [File("objects/eicar.com"), File("objects/other.exe")], infectedNow);
+
+        notAsRecorded.Should().BeEmpty("it is infected, and that is what was asked about");
+        AcknowledgeInfectedFilesHandler.WithoutKnownContent(asRecorded)
+            .Should().Be("The content of objects/eicar.com has changed since it was scanned, so it isn't known what would be " +
+                         "acknowledged. Run the pipeline again, then acknowledge.");
+        AcknowledgeInfectedFilesHandler.WithoutKnownContent([asRecorded[1]]).Should().BeNull();
+    }
+
+    [Fact]
     public void A_List_With_Nothing_In_It_Or_A_Null_In_It_Is_Not_Acceptable()
     {
         AcknowledgeInfectedFilesHandler.WhyNotAcceptable(null).Should().NotBeNull();

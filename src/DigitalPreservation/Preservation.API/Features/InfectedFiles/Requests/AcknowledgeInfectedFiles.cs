@@ -56,6 +56,10 @@ public class AcknowledgeInfectedFilesHandler(
                 "Only a file in this deposit with that virus recorded against it can be acknowledged. Not so for: " +
                 $"{string.Join(", ", notAsRecorded)}. Get the deposit's import job diff again for the current list.");
         }
+        if (WithoutKnownContent(asRecorded) is { } contentUnknown)
+        {
+            return Result.FailNotNull<List<InfectedFile>>(ErrorCodes.Unprocessable, contentUnknown);
+        }
 
         return await Record(request.Deposit.Id!.GetSlug()!, asRecorded, request.Principal.GetCallerIdentity(), cancellationToken);
     }
@@ -130,6 +134,22 @@ public class AcknowledgeInfectedFilesHandler(
         return files.Exists(f => f is null || f.Path.IsNullOrWhiteSpace())
             ? "Every file to acknowledge needs a path."
             : null;
+    }
+
+    /// <summary>
+    /// Why these files can't be acknowledged yet because their content isn't pinned down, or null
+    /// when every one has a single digest. A file has none when the deposit and the METS disagree,
+    /// typically because it was replaced after the pipeline ran: it is still infected (either
+    /// source is enough), but an acknowledgement then would be of no particular content and would
+    /// cover whatever was put at that path next. (Brian's review of #555.)
+    /// </summary>
+    internal static string? WithoutKnownContent(IEnumerable<InfectedFile> recorded)
+    {
+        var unknown = recorded.Where(f => !f.Digest.HasText()).Select(f => f.Path).Distinct().ToList();
+        return unknown.Count == 0
+            ? null
+            : $"The content of {string.Join(", ", unknown)} has changed since it was scanned, so it isn't known what would be " +
+              "acknowledged. Run the pipeline again, then acknowledge.";
     }
 
     /// <summary>What an acknowledgement stores and compares for "what was found": trimmed, never null.</summary>
