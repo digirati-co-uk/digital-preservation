@@ -1,0 +1,49 @@
+{
+  "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt",
+  "ebucore:hasMimeType": "text/plain",
+  "@type": [
+    "ldp:Resource",
+    "fedora:Resource",
+    "premis3:File",
+    "ldp:NonRDFSource",
+    "fedora:Binary"
+  ],
+  "fedora:created": {
+    "@value": "2026-12-10T17:51:34.703497884Z",
+    "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+  },
+  "premis:hasMessageDigest": {
+    "@id": "urn:sha-256:08e548c038b1608847f6285d147959da2c6632aca2cda9fd1166ec8f32b460e7"
+  },
+  "dc:title": "Page one",
+  "fedora:lastModified": {
+    "@value": "2026-12-10T17:51:34.703497884Z",
+    "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+  },
+  "premis3:size": {
+    "@value": "8",
+    "@type": "http://www.w3.org/2001/XMLSchema#nonNegativeInteger"
+  },
+  "fedora:createdBy": "fedoraAdmin",
+  "fedora:hasParent": {
+    "@id": "http://fedora.test/fcrepo/rest/ag/objects"
+  },
+  "premis:hasSize": {
+    "@value": "8",
+    "@type": "http://www.w3.org/2001/XMLSchema#long"
+  },
+  "fedora:lastModifiedBy": "fedoraAdmin",
+  "fedora:hasFixityService": {
+    "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt/fcr:fixity"
+  },
+  "ebucore:filename": "",
+  "@context": {
+    "premis": "http://www.loc.gov/premis/rdf/v1#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "ebucore": "http://www.ebu.ch/metadata/ontologies/ebucore/ebucore#",
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "premis3": "http://www.loc.gov/premis/rdf/v3/",
+    "dc": "http://purl.org/dc/elements/1.1/"
+  }
+}
