@@ -1,4 +1,4 @@
-﻿using System.Xml.Linq;
+using System.Xml.Linq;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.AccessConditions;
 using DigitalPreservation.Common.Model.Import;
@@ -6,6 +6,7 @@ using DigitalPreservation.Mets;
 using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Core.Web;
 using DigitalPreservation.UI.Features.Preservation;
 using DigitalPreservation.UI.Features.Preservation.Requests;
 using DigitalPreservation.UI.Features.Repository.Requests;
@@ -31,6 +32,11 @@ public class BrowseModel(
 {
     public bool HasPredictableIIIFPath { get; set; }
     public PreservedResource? Resource { get; set; }
+
+    /// <summary>
+    /// Why the resource couldn't be read, when the reason isn't that it doesn't exist (#560).
+    /// </summary>
+    public string? ReadFailure { get; set; }
 
     public List<Deposit> ActiveDepositsForArchivalGroupsInContainer { get; set; } = [];
     public string? PathUnderRoot { get; set; }
@@ -80,6 +86,16 @@ public class BrowseModel(
             if (result.Success)
             {
                 Resource = result.Value;
+            }
+            else if (ReadFailureFor(result) is { } failure)
+            {
+                // Not "not found": the resource may well exist, and saying it doesn't sends whoever
+                // is looking the wrong way (#560, seen in the Fedora 7.0.0 rollback rehearsal).
+                logger.LogWarning("Could not read {ResourcePath}: {CodeAndMessage}", resourcePath, result.CodeAndMessage());
+                ReadFailure = failure.Message;
+                ViewData["Title"] = "This can't be read";
+                Response.StatusCode = failure.StatusCode;
+                return Page();
             }
         }
 
@@ -225,6 +241,23 @@ public class BrowseModel(
             .UnEscapePathElementsNoHashes()
             .RemoveStart(CachedArchivalGroup.GetPathUnderRoot() ?? "")
             .RemoveStart("/");
+    }
+
+    /// <summary>
+    /// A failed read that isn't a 404, as the status to answer with and a message to show. A 404 is
+    /// null: the page still answers Not Found for that. Anything else, a 500 from the Storage API, a
+    /// refused token, a timeout, a deleted resource, says what happened, with the API's own message,
+    /// because the resource may exist (#560).
+    /// </summary>
+    public static (int StatusCode, string Message)? ReadFailureFor(Result result)
+    {
+        if (result.Success || result.ErrorCode == ErrorCodes.NotFound)
+        {
+            return null;
+        }
+        var status = result.ToProblemDetails().Status ?? (int)HttpStatusCode.InternalServerError;
+        var reason = result.ErrorMessage.HasText() ? result.ErrorMessage : "No reason was given.";
+        return (status, $"The Preservation API couldn't read this ({result.ErrorCode ?? ErrorCodes.UnknownError}): {reason}");
     }
 
     private async Task<PreservedResource?> TryGetResourceFromCachedArchivalGroup(string? pathUnderRoot, CancellationToken cancellationToken)
