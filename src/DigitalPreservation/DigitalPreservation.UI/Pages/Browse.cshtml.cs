@@ -68,6 +68,12 @@ public class BrowseModel(
         if (profileResult.Success) AccessConditionProfile = profileResult.Value;
         var resourcePath = $"{PreservedResource.BasePathElement}/{pathUnderRoot ?? string.Empty}";
         Resource = await TryGetResourceFromCachedArchivalGroup(pathUnderRoot, cancellationToken);
+        if (archivalGroupReadFailure is { } groupFailure)
+        {
+            // The resource itself may read, but everything this page shows for it comes from its
+            // Archival Group, so show why that can't be read rather than a page with half of it (#560).
+            return ShowReadFailure(resourcePath, groupFailure);
+        }
         if (Resource != null && CachedArchivalGroup != null)
         {
             Resource.PartOf = CachedArchivalGroup.Id;
@@ -91,11 +97,7 @@ public class BrowseModel(
             {
                 // Not "not found": the resource may well exist, and saying it doesn't sends whoever
                 // is looking the wrong way (#560, seen in the Fedora 7.0.0 rollback rehearsal).
-                logger.LogWarning("Could not read {ResourcePath}: {CodeAndMessage}", resourcePath, result.CodeAndMessage());
-                ReadFailure = failure.Message;
-                ViewData["Title"] = "This can't be read";
-                Response.StatusCode = failure.StatusCode;
-                return Page();
+                return ShowReadFailure(resourcePath, failure);
             }
         }
 
@@ -244,6 +246,24 @@ public class BrowseModel(
     }
 
     /// <summary>
+    /// Set when the resource's Archival Group, found through its PartOf, couldn't be read for a
+    /// reason other than not being there.
+    /// </summary>
+    private (int StatusCode, string Message)? archivalGroupReadFailure;
+
+    private PageResult ShowReadFailure(string resourcePath, (int StatusCode, string Message) failure)
+    {
+        logger.LogWarning("Could not read {ResourcePath}: {Message}", resourcePath, failure.Message);
+        ReadFailure = failure.Message;
+        ViewData["Title"] = "This can't be read";
+        Response.StatusCode = failure.StatusCode;
+        return Page();
+    }
+
+    /// <summary>The longest API message shown; the full one is in the log.</summary>
+    public const int MaxReasonLength = 500;
+
+    /// <summary>
     /// A failed read that isn't a 404, as the status to answer with and a message to show. A 404 is
     /// null: the page still answers Not Found for that. Anything else, a 500 from the Storage API, a
     /// refused token, a timeout, a deleted resource, says what happened, with the API's own message,
@@ -256,7 +276,18 @@ public class BrowseModel(
             return null;
         }
         var status = result.ToProblemDetails().Status ?? (int)HttpStatusCode.InternalServerError;
-        var reason = result.ErrorMessage.HasText() ? result.ErrorMessage : "No reason was given.";
+        if (status == (int)HttpStatusCode.Unauthorized)
+        {
+            // The API refused the UI's own token, not the person's sign-in: a 401 from this page,
+            // with no challenge, would tell a signed-in browser the wrong thing.
+            status = (int)HttpStatusCode.BadGateway;
+        }
+        var reason = result.ErrorMessage.HasText() ? result.ErrorMessage! : "No reason was given.";
+        if (reason.Length > MaxReasonLength)
+        {
+            // Some messages carry a whole upstream error page.
+            reason = reason[..MaxReasonLength] + "…";
+        }
         return (status, $"The Preservation API couldn't read this ({result.ErrorCode ?? ErrorCodes.UnknownError}): {reason}");
     }
 
@@ -319,6 +350,9 @@ public class BrowseModel(
                 {
                     // If it's partOf an archival group, get the archival group.
                     result = await mediator.Send(new GetResource(preservedResource.PartOf.AbsolutePath), cancellationToken);
+                    archivalGroupReadFailure = ReadFailureFor(result) is { } groupFailure
+                        ? (groupFailure.StatusCode, $"This is part of an Archival Group that couldn't be read. {groupFailure.Message}")
+                        : null;
                     archivalGroupToBeCached = result.Value as ArchivalGroup;
                     if (archivalGroupToBeCached != null)
                     {

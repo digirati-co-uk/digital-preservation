@@ -1,5 +1,9 @@
 using DigitalPreservation.Common.Model;
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using DigitalPreservation.Common.Model.Results;
+using DigitalPreservation.Core.Web;
 using DigitalPreservation.Mets;
 using DigitalPreservation.UI.Features.Repository.Requests;
 using DigitalPreservation.UI.Pages;
@@ -51,6 +55,7 @@ public class BrowseReadFailureTests
 
     [Theory]
     [InlineData(ErrorCodes.Tombstone, 410)]
+    [InlineData(ErrorCodes.Unauthorized, 502)] // the API refused the UI's token, not the person's sign-in
     [InlineData(ErrorCodes.UpstreamUnauthorized, 502)]
     [InlineData(ErrorCodes.UpstreamUnavailable, 503)]
     public void Other_Failures_Are_Not_Shown_As_Not_Found(string errorCode, int expectedStatus)
@@ -66,6 +71,57 @@ public class BrowseReadFailureTests
     {
         BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError, null))!.Value.Message
             .Should().Contain("No reason was given.");
+    }
+
+    [Fact]
+    public void A_Very_Long_Message_Is_Cut_Short()
+    {
+        var message = BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError, new string('x', 5000)))!.Value.Message;
+
+        message.Length.Should().BeLessThan(BrowseModel.MaxReasonLength + 100);
+        message.Should().EndWith("…");
+    }
+
+    [Fact]
+    public async Task The_Storage_Apis_Problem_Details_Reach_The_Message()
+    {
+        // The real client chain, not a faked Result: what CommonApiBase.GetResourceInternal does
+        // with a 500 that carries Problem Details.
+        using var response = new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent(
+                JsonSerializer.Serialize(new { status = 500, title = "UnknownError", detail = VersionsDisagree }),
+                Encoding.UTF8, "application/problem+json")
+        };
+        var result = await response.ToFailResult<PreservedResource>("Unable to GET Resource");
+
+        var failure = BrowseModel.ReadFailureFor(result);
+
+        failure!.Value.StatusCode.Should().Be(500);
+        failure.Value.Message.Should().Contain(VersionsDisagree);
+    }
+
+    [Fact]
+    public async Task A_Resource_In_An_Archival_Group_That_Cannot_Be_Read_Shows_The_Groups_Failure()
+    {
+        // A file reads, but its Archival Group fails: the page used to show the file with a
+        // "no WorkingFile derived from METS" alert and a 200, and nothing about the group.
+        var (model, mediator) = Model();
+        var file = new Binary
+        {
+            Id = new Uri("https://preservation.test/repository/_for_testing/ag/objects/f.tif"),
+            PartOf = new Uri("https://preservation.test/repository/_for_testing/ag")
+        };
+        A.CallTo(() => mediator.Send(A<GetResource>.That.Matches(r => r.Path.EndsWith("/f.tif")), A<CancellationToken>._))
+            .Returns(Result.Ok<PreservedResource?>(file));
+        A.CallTo(() => mediator.Send(A<GetResource>.That.Matches(r => r.Path == "/repository/_for_testing/ag"), A<CancellationToken>._))
+            .Returns(Result.Fail<PreservedResource?>(ErrorCodes.UnknownError, VersionsDisagree));
+
+        var result = await model.OnGet("_for_testing/ag/objects/f.tif", null, CancellationToken.None);
+
+        result.Should().BeOfType<PageResult>();
+        model.HttpContext.Response.StatusCode.Should().Be(500);
+        model.ReadFailure.Should().Contain("part of an Archival Group").And.Contain(VersionsDisagree);
     }
 
     [Fact]

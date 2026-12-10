@@ -84,7 +84,7 @@ public class ExecuteImportJobHandler(
             var validationResult = await fedoraClient.GetValidatedArchivalGroupForImportJob(archivalGroupPathUnderRoot, transaction);
             if (validationResult.Failure)
             {
-                return await FailEarly("Failed to retrieve Archival Group for " + archivalGroupPathUnderRoot, validationResult.ErrorCode);
+                return await FailEarly($"Failed to retrieve Archival Group for {archivalGroupPathUnderRoot}: {validationResult.ErrorMessage}", validationResult.ErrorCode);
             }
 
             var archivalGroup = validationResult.Value;
