@@ -56,8 +56,8 @@ public class BrowseReadFailureTests
     [Theory]
     [InlineData(ErrorCodes.Tombstone, 410)]
     [InlineData(ErrorCodes.Unauthorized, 502)] // the person's delegated token refused; see the test below
-    [InlineData(ErrorCodes.UpstreamUnauthorized, 502)]
-    [InlineData(ErrorCodes.UpstreamUnavailable, 503)]
+    // Not UpstreamUnauthorized or UpstreamUnavailable: ErrorCodes.GetErrorCode has no mapping for
+    // 502, 503 or 504, so the UI's client reports any of them as UnknownError, and the page answers 500.
     public void Other_Failures_Are_Not_Shown_As_Not_Found(string errorCode, int expectedStatus)
     {
         var failure = BrowseModel.ReadFailureFor(Result.Fail(errorCode, "why"));
@@ -79,14 +79,43 @@ public class BrowseReadFailureTests
         var failure = BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.Unauthorized, "Bearer error"))!.Value;
 
         failure.StatusCode.Should().Be(502);
-        failure.Message.Should().Contain("Bearer error").And.Contain("Signing out and in again may fix it.");
+        failure.Message.Should().Contain("Bearer error")
+            .And.Contain("signing out and in again may fix it")
+            .And.Contain("between the platform's own services", "the 401 may be the Storage API refusing the Preservation API");
     }
 
     [Fact]
-    public void Only_A_Refused_Sign_In_Suggests_Signing_In_Again()
+    public void Only_A_Sign_In_Problem_Suggests_Signing_In_Again()
     {
         BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError, "boom"))!.Value.Message
-            .Should().NotContain("Signing out");
+            .Should().NotContainEquivalentOf("sign");
+    }
+
+    [Fact]
+    public void A_Token_That_Cannot_Be_Got_Says_To_Sign_In_Again()
+    {
+        // What CommonApiBase makes of AuthTokenInjector rethrowing MsalUiRequiredException.
+        var failure = BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError,
+            "IDW10502: An MsalUiRequiredException was thrown due to a challenge for the user."))!.Value;
+
+        failure.StatusCode.Should().Be(500);
+        failure.Message.Should().Contain("Your sign-in needs renewing: sign out and in again.");
+    }
+
+    [Fact]
+    public async Task A_Gateway_Timeout_Is_Shown_As_500_With_Its_Reason()
+    {
+        // The UI's client has no error code for 502, 503 or 504; check what the page makes of one.
+        using var response = new HttpResponseMessage(HttpStatusCode.GatewayTimeout)
+        {
+            Content = new StringContent("<html><body>504 Gateway Time-out</body></html>", Encoding.UTF8, "text/html")
+        };
+        var result = await response.ToFailResult<PreservedResource>("Unable to GET Resource");
+
+        var failure = BrowseModel.ReadFailureFor(result)!.Value;
+
+        failure.StatusCode.Should().Be(500);
+        failure.Message.Should().Contain("Unable to GET Resource");
     }
 
     [Fact]

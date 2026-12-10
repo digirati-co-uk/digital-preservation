@@ -260,6 +260,12 @@ public class BrowseModel(
         return Page();
     }
 
+    /// <summary>
+    /// Microsoft.Identity.Web's code for "no token could be got for this user without them signing
+    /// in again" (MsalUiRequiredException), as it appears in the failure's message.
+    /// </summary>
+    internal const string SignInRequiredErrorCode = "IDW10502";
+
     /// <summary>The longest API message shown; the full one is in the log.</summary>
     public const int MaxReasonLength = 500;
 
@@ -279,14 +285,24 @@ public class BrowseModel(
         var signInAgain = string.Empty;
         if (status == (int)HttpStatusCode.Unauthorized)
         {
-            // The API refused the signed-in person's own delegated token (AuthTokenInjector gets it
-            // with GetAccessTokenForUserAsync), for example after consent was revoked or the token
-            // was invalidated. Signing in again may fix that, so say so. But don't send them there
-            // automatically: if the API goes on refusing (a wrong audience, say), every sign-in would
-            // come straight back here, in a loop. And this page can't answer 401 itself, with no
-            // challenge to go with it, so it answers 502: the API this page depends on refused it.
+            // A 401 here is one of two things, and the UI can't tell which. Most likely the API
+            // refused the signed-in person's own delegated token (AuthTokenInjector gets it with
+            // GetAccessTokenForUserAsync), for example after consent was revoked; signing in again
+            // may fix that. But the Preservation API also passes on a 401 from the Storage API,
+            // which refused the Preservation API's own credentials; signing in again won't fix that.
+            // So say both. Don't send them to sign in automatically: if the API goes on refusing,
+            // every sign-in would come straight back here, in a loop. And this page can't answer
+            // 401 itself, with no challenge to go with it, so it answers 502.
             status = (int)HttpStatusCode.BadGateway;
-            signInAgain = " The Preservation API didn't accept your sign-in. Signing out and in again may fix it.";
+            signInAgain = " The request wasn't authorised. If it was your sign-in that wasn't accepted, signing out and " +
+                          "in again may fix it. If that doesn't, the problem is between the platform's own services.";
+        }
+        else if (result.ErrorMessage?.Contains(SignInRequiredErrorCode, StringComparison.Ordinal) == true)
+        {
+            // The UI couldn't get a token for the person at all (Microsoft.Identity.Web's
+            // MsalUiRequiredException, which the client reports as UnknownError): typically a
+            // sign-in that has outlived its tokens. Signing in again is the fix.
+            signInAgain = " Your sign-in needs renewing: sign out and in again.";
         }
         var reason = result.ErrorMessage.HasText() ? result.ErrorMessage! : "No reason was given.";
         if (reason.Length > MaxReasonLength)
