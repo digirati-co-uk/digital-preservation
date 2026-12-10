@@ -1,0 +1,46 @@
+{
+  "@id": "http://fedora.test/fcrepo/rest/ag/fcr:versions",
+  "@type": [
+    "ldp:Container",
+    "ldp:RDFSource",
+    "ldp:Resource"
+  ],
+  "created": "2026-12-09T16:25:41.707926Z",
+  "createdBy": "fedoraAdmin",
+  "lastModified": "2026-12-09T16:25:41.707926Z",
+  "lastModifiedBy": "fedoraAdmin",
+  "original": "http://fedora.test/fcrepo/rest/ag",
+  "contains": [
+    "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162542",
+    "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162612",
+    "http://fedora.test/fcrepo/rest/ag/fcr:versions/20261209162541"
+  ],
+  "@context": {
+    "contains": {
+      "@id": "http://www.w3.org/ns/ldp#contains",
+      "@type": "@id"
+    },
+    "createdBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#createdBy"
+    },
+    "original": {
+      "@id": "http://mementoweb.org/ns#original",
+      "@type": "@id"
+    },
+    "lastModifiedBy": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModifiedBy"
+    },
+    "lastModified": {
+      "@id": "http://fedora.info/definitions/v4/repository#lastModified",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "created": {
+      "@id": "http://fedora.info/definitions/v4/repository#created",
+      "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+    },
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "memento": "http://mementoweb.org/ns#",
+    "ldp": "http://www.w3.org/ns/ldp#"
+  }
+}

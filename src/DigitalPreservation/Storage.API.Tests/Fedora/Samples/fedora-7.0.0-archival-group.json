@@ -1,0 +1,71 @@
+{
+  "@graph": [
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag/objects",
+      "@type": [
+        "fedora:Resource",
+        "ldp:Container",
+        "ldp:Resource",
+        "fedora:Container",
+        "ldp:BasicContainer",
+        "ldp:RDFSource"
+      ],
+      "ldp:contains": [
+        {
+          "@id": "http://fedora.test/fcrepo/rest/ag/objects/empty"
+        },
+        {
+          "@id": "http://fedora.test/fcrepo/rest/ag/objects/page.txt"
+        }
+      ],
+      "fedora:createdBy": "fedoraAdmin",
+      "fedora:lastModified": {
+        "@value": "2026-12-09T16:25:43.582287313Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:created": {
+        "@value": "2026-12-09T16:25:43.582287313Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "fedora:lastModifiedBy": "fedoraAdmin",
+      "fedora:hasParent": {
+        "@id": "http://fedora.test/fcrepo/rest/ag"
+      },
+      "dc:title": "Objects"
+    },
+    {
+      "@id": "http://fedora.test/fcrepo/rest/ag",
+      "@type": [
+        "fedora:Container",
+        "ldp:Container",
+        "ldp:BasicContainer",
+        "ldp:Resource",
+        "fedora:Resource",
+        "ldp:RDFSource"
+      ],
+      "fedora:created": {
+        "@value": "2026-12-09T16:25:43.370105021Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      },
+      "ldp:contains": {
+        "@id": "http://fedora.test/fcrepo/rest/ag/objects"
+      },
+      "fedora:hasParent": {
+        "@id": "http://fedora.test/fcrepo/rest/"
+      },
+      "fedora:createdBy": "fedoraAdmin",
+      "fedora:lastModifiedBy": "fedoraAdmin",
+      "dc:title": "An archival group",
+      "fedora:lastModified": {
+        "@value": "2026-12-09T16:25:43.370105021Z",
+        "@type": "http://www.w3.org/2001/XMLSchema#dateTime"
+      }
+    }
+  ],
+  "@context": {
+    "ldp": "http://www.w3.org/ns/ldp#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "fedora": "http://fedora.info/definitions/v4/repository#",
+    "dc": "http://purl.org/dc/elements/1.1/"
+  }
+}

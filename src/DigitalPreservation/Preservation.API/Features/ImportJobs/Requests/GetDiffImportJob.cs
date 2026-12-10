@@ -260,6 +260,7 @@ public class GetDiffImportJobHandler(
             }
         }
         importJob.NotScanned = NotScannedBinaries(binariesToCheck, combinedFilesByBinaryId);
+        importJob.Infected = InfectedBinaries(binariesToCheck, combinedFilesByBinaryId);
 
         var validateMetsResult = workspace.ValidateImportJob(importJob, combined, existingArchivalGroup);
         if (validateMetsResult.Failure)
@@ -404,5 +405,23 @@ public class GetDiffImportJobHandler(
             .Select(binary => binary.Id!)
             .ToList();
         return ids.Count > 0 ? ids : null;
+    }
+
+    /// <summary>
+    /// The binaries being added or patched in which the virus scan found something, with what it
+    /// found (#551). Null when there are none. Whether a job that has any may run is decided when it
+    /// is posted (ImportJobsController), not here: the diff only says what is there.
+    /// </summary>
+    internal static List<InfectedFile>? InfectedBinaries(IEnumerable<Binary> binaries, IReadOnlyDictionary<Uri, CombinedFile> combinedFiles)
+    {
+        var infected = new List<InfectedFile>();
+        foreach (var binary in binaries)
+        {
+            if (combinedFiles.TryGetValue(binary.Id!, out var file) && file.AsInfectedFile(binary.Id) is { } infectedFile)
+            {
+                infected.Add(infectedFile);
+            }
+        }
+        return infected.Count > 0 ? infected : null;
     }
 }

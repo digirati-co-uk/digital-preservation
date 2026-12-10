@@ -186,12 +186,18 @@
     @if (!jobRunningOrArchived && Model.FilesWithViruses.Any())
     {
         <div class="alert alert-danger alert-dismissible fade show" role="alert">
-            <p>Files with viruses</p>
-
-            @foreach (var virusFile in Model.FilesWithViruses)
-            {
-                <p>@virusFile</p>
-            }
+            @* #551. "Files with viruses" is matched by the e2e suite. *@
+            <p>
+                <strong>☣ Files with viruses.</strong>
+                A virus was found in @Model.FilesWithViruses.Count file(s) in this Deposit.
+                Remove or replace them and run the pipeline again. They are preserved only if you confirm it on the import job.
+            </p>
+            <ul>
+                @foreach (var virusFile in Model.FilesWithViruses)
+                {
+                    <li>@virusFile</li>
+                }
+            </ul>
             
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
@@ -458,7 +464,16 @@
                                     {
                                         <tr>
                                             <td aria-label="td-job-id">@result.JobId</td>
-                                            <td aria-label="td-status">@result.Status</td>
+                                            <td>
+                                                @* The label is on an element holding the status alone: the e2e suite reads its text
+                                                   and compares it exactly ("completed"). *@
+                                                <span aria-label="td-status">@result.Status</span>
+                                                @if (result.Infected is { Count: > 0 })
+                                                {
+                                                    @* #551: a run that finds a virus still ends completed. *@
+                                                    <span class="text-danger d-block" aria-label="infected">☣ virus found in @result.Infected.Count file(s)</span>
+                                                }
+                                            </td>
                                             <td aria-label="td-date-begun">@result.DateBegun.GetDateDisplay()</td>
                                             <td aria-label="td-date-finished">@result.DateFinished.GetDateDisplay()</td>
                                             <td aria-label="td-run-user">@result.RunUser</td>

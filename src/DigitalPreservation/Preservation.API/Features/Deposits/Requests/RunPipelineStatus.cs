@@ -181,14 +181,20 @@ public class RunPipelineStatusHandler(
         // which is what let two concurrent reports both see "not yet terminal" and both release.
         var notYetTerminal = dbContext.PipelineRunJobs.Where(j => j.Deposit == depositId && j.Id == jobId
             && j.Status != PipelineJobStates.Completed && j.Status != PipelineJobStates.CompletedWithErrors);
+        // What the run's virus scan found, recorded with the status so the job itself says so (#551).
+        var infected = request.PipelineDeposit.Infected is { Count: > 0 } found
+            ? System.Text.Json.JsonSerializer.Serialize(found)
+            : null;
         var moved = newStatus == PipelineJobStates.CompletedWithErrors
             ? await notYetTerminal.ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, newStatus)
                 .SetProperty(j => j.DateFinished, now)
+                .SetProperty(j => j.Infected, infected)
                 .SetProperty(j => j.Errors, request.PipelineDeposit.Errors), cancellationToken)
             : await notYetTerminal.ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, newStatus)
-                .SetProperty(j => j.DateFinished, now), cancellationToken);
+                .SetProperty(j => j.DateFinished, now)
+                .SetProperty(j => j.Infected, infected), cancellationToken);
 
         if (moved > 0 && isLatestForDeposit)
         {

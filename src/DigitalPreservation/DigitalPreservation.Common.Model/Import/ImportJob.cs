@@ -158,6 +158,21 @@ public class ImportJob : Resource
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Uri>? NotScanned { get; set; }
 
+    /// <summary>
+    /// Binaries to add or patch in which the virus scan found something, with what it found, and
+    /// who has acknowledged each one, if anyone (#551). Null when there are none. Set by the API,
+    /// which works it out from the deposit on a diff and again when a job is run: a value sent by
+    /// a caller is ignored.
+    /// <para>
+    /// A job is refused while any of them is unacknowledged. Acknowledging is done on the deposit
+    /// (<c>POST /deposits/{id}/infectedfiles/acknowledgements</c>), not here: the import job says
+    /// what changes in the repository, and nothing else.
+    /// </para>
+    /// </summary>
+    [JsonPropertyName("infected")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<InfectedFile>? Infected { get; set; }
+
     [JsonPropertyName("binariesToRename")]
     [JsonPropertyOrder(760)]
     public List<Binary> BinariesToRename { get; set; } = [];

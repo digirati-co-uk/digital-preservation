@@ -192,10 +192,11 @@ public class Fedora651Collection : ICollectionFixture<Fedora651Fixture>
 }
 
 /// <summary>
-/// Fedora 7.0.0. Its tests are Category=Manual, so CI leaves them out, until FedoraClient reads
-/// Fedora 7's JSON-LD: 7.0.0 compacts with prefixes only ("premis:hasMessageDigest": {"@id": ...},
-/// "ldp:contains") where 6.5.1 used term definitions ("hasMessageDigest": "...", "contains"), even
-/// with the compacted profile we ask for. Run them with
+/// Fedora 7.0.0. Its tests run in CI alongside 6.5.1's (#452). 7.0.0 compacts JSON-LD with prefixes
+/// only ("premis:hasMessageDigest": {"@id": ...}, "ldp:contains") where 6.5.1 used term definitions
+/// ("hasMessageDigest": "...", "contains"), even with the compacted profile we ask for, and doesn't
+/// put the asked-for resource first in @graph. FedoraClient reads both through
+/// <c>JsonLdX.ParseFedoraJsonLd</c>. Run them on their own with
 /// <c>dotnet test --project Storage.API.Tests --filter-class "*700Tests"</c>.
 /// </summary>
 [CollectionDefinition(Name)]

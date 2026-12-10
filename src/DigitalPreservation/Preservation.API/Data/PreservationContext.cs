@@ -18,7 +18,10 @@ public class PreservationContext : DbContext
     public DbSet<ArchivalGroupEvent> ArchivalGroupEvents { get; set; }
     public DbSet<PipelineRunJob> PipelineRunJobs { get; set; }
     public DbSet<DepositArchiveJob> DepositArchiveJobs { get; set; }
+    public const string InfectedFileAcknowledgementIndexName = "ix_infected_file_acknowledgements_one_per_file";
+
     public DbSet<DownloadRequest> DownloadRequests { get; set; }
+    public DbSet<InfectedFileAcknowledgement> InfectedFileAcknowledgements { get; set; }
     public PreservationContext(DbContextOptions<PreservationContext> options) : base(options)
     {
     }
@@ -77,6 +80,13 @@ public class PreservationContext : DbContext
             .IsUnique()
             .HasDatabaseName("ix_pipeline_run_jobs_deposit_one_active")
             .HasFilter("status IN ('waiting','processing','metadataCreated')");
+
+        // One acknowledgement per file, content and detection in a deposit (#551): acknowledging
+        // again is a no-op, and two callers racing can't record it twice.
+        modelBuilder.Entity<InfectedFileAcknowledgement>()
+            .HasIndex(a => new { a.Deposit, a.Path, a.VirusFound, a.Digest })
+            .IsUnique()
+            .HasDatabaseName(InfectedFileAcknowledgementIndexName);
 
         // A row in this table provides GetLatestArchivalGroupEvent's "last checked" watermark for
         // the Storage-stream reader on an otherwise-empty table. Suppressed so it never appears in

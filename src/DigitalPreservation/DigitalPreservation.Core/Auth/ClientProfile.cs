@@ -24,4 +24,13 @@ public sealed class ClientProfile
     /// (eTheses) needs the platform's. Deposits in the default working bucket are unaffected.
     /// </summary>
     public bool AllowPipeline { get; init; }
+
+    /// <summary>
+    /// Whether this caller may acknowledge, for preservation, a file in which the virus scan found
+    /// something (#551). Off by default: it can't acknowledge, so an import job of its own that
+    /// would add or patch such a file is refused. When on, it still has to acknowledge each file
+    /// by name on the deposit, so it can't happen by not looking. For a caller that has a reason to keep infected files, such as a malware
+    /// collection, and not for an ordinary depositing script.
+    /// </summary>
+    public bool AllowInfectedFiles { get; init; }
 }
