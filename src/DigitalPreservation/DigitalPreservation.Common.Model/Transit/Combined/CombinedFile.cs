@@ -448,6 +448,40 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
             .ToList();
     }
 
+    /// <summary>
+    /// The record of a virus in this file, if either the deposit's own scan output or the METS has
+    /// one (#551). Not <see cref="GetVirusMetadata"/>, which prefers the deposit's and so reads a
+    /// file as clean when a later log in the deposit says nothing about a detection the METS
+    /// recorded. Whether a file may be preserved is decided on this: either saying so is enough.
+    /// </summary>
+    public VirusScanMetadata? GetVirusDetection()
+    {
+        if (FileInDeposit?.GetVirusScanMetadata() is { HasVirus: true } inDeposit)
+        {
+            return inDeposit;
+        }
+        return FileInMets?.GetVirusScanMetadata() is { HasVirus: true } inMets ? inMets : null;
+    }
+
+    /// <summary>
+    /// This file as an <see cref="Import.InfectedFile"/>, or null when no virus is recorded
+    /// against it: its path without any BagIt prefix, what was found, trimmed, and its SHA-256.
+    /// </summary>
+    public Import.InfectedFile? AsInfectedFile(Uri? binaryId = null)
+    {
+        if (GetVirusDetection() is not { } detection)
+        {
+            return null;
+        }
+        return new Import.InfectedFile
+        {
+            Id = binaryId,
+            Path = FolderNames.RemovePathPrefix(LocalPath!) ?? string.Empty,
+            VirusFound = detection.VirusFound?.Trim(),
+            Digest = GetSingleDigest()
+        };
+    }
+
     public string? GetSingleDigest()
     {
         var distinctDigests = GetDistinctDigests();

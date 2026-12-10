@@ -1,4 +1,5 @@
-﻿using DigitalPreservation.Common.Model.Results;
+﻿using DigitalPreservation.Common.Model.Import;
+using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Utils;
 using static DigitalPreservation.Common.Model.Transit.Combined.CombinedFile;
 
@@ -458,6 +459,32 @@ public class CombinedDirectory(WorkingDirectory? directoryInDeposit, WorkingDire
         var virusFiles = new List<string>();
         AddVirusFileNotices(virusFiles);
         return virusFiles;
+    }
+
+    /// <summary>
+    /// Every file below here in which the virus scan found something, with what it found (#551).
+    /// </summary>
+    public List<InfectedFile> GetInfectedFiles()
+    {
+        var infected = new List<InfectedFile>();
+        AddInfectedFiles(infected);
+        return infected;
+    }
+
+    private void AddInfectedFiles(List<InfectedFile> infected)
+    {
+        foreach (var combinedFile in Files)
+        {
+            if (combinedFile.AsInfectedFile() is { } infectedFile)
+            {
+                infected.Add(infectedFile);
+            }
+        }
+
+        foreach (var combinedDirectory in Directories)
+        {
+            combinedDirectory.AddInfectedFiles(infected);
+        }
     }
 
     private void AddMisMatches(List<string> localPaths, List<(List<FileMisMatch>, string)> detailedMismatches)

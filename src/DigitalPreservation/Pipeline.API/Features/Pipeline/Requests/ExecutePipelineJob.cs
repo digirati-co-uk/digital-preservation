@@ -1,4 +1,5 @@
-﻿using DigitalPreservation.Common.Model;
+﻿using DigitalPreservation.Common.Model.Import;
+using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.DepositHelpers;
 using DigitalPreservation.Common.Model.PipelineApi;
 using DigitalPreservation.Common.Model.PreservationApi;
@@ -186,15 +187,17 @@ public class ProcessPipelineJobHandler(
     }
 
     private async Task<Result<LogPipelineStatusResult>> UpdateJobStatus(
-        ExecutePipelineJob request, string status, string? errors = null, CancellationToken cancellationToken = default)
+        ExecutePipelineJob request, string status, string? errors = null, CancellationToken cancellationToken = default,
+        List<InfectedFile>? infected = null)
     {
         var result = await UpdateAnyJobStatus(
-            request.DepositId, request.JobIdentifier, status, request.GetUserName(), errors, cancellationToken);
+            request.DepositId, request.JobIdentifier, status, request.GetUserName(), errors, cancellationToken, infected);
         return result;
     }
 
     private async Task<Result<LogPipelineStatusResult>> UpdateAnyJobStatus(
-        string depositId, string jobId, string status, string runUser, string? errors = null, CancellationToken cancellationToken = default)
+        string depositId, string jobId, string status, string runUser, string? errors = null, CancellationToken cancellationToken = default,
+        List<InfectedFile>? infected = null)
     {
         // Do this directly not by chaining mediatr
         var pipelineDeposit = new PipelineDeposit
@@ -203,7 +206,8 @@ public class ProcessPipelineJobHandler(
             Status = status,
             DepositId = depositId,
             RunUser = runUser,
-            Errors = errors
+            Errors = errors,
+            Infected = infected
         };
         var updateResult = await preservationApiClient.LogPipelineRunStatus(pipelineDeposit, cancellationToken);
 
@@ -253,12 +257,12 @@ public class ProcessPipelineJobHandler(
     /// matching today's un-retried behaviour.
     /// </summary>
     private async Task<Result<LogPipelineStatusResult>> UpdateTerminalJobStatusWithRetry(
-        ExecutePipelineJob request, string status, string? errors)
+        ExecutePipelineJob request, string status, string? errors, List<InfectedFile>? infected = null)
     {
         var start = DateTime.Now;
         while (true)
         {
-            var result = await UpdateJobStatus(request, status, errors, CancellationToken.None);
+            var result = await UpdateJobStatus(request, status, errors, CancellationToken.None, infected);
             if (result.Success)
             {
                 return result;
@@ -283,14 +287,14 @@ public class ProcessPipelineJobHandler(
     }
 
     private Task<Result<LogPipelineStatusResult>> UpdateTerminalJobStatusWithRetry(
-        ExecutePipelineJob request, string status, Error[]? errors)
+        ExecutePipelineJob request, string status, Error[]? errors, List<InfectedFile>? infected = null)
     {
         string? error = null;
         if (errors is { Length: > 0 })
         {
             error = string.Join(Environment.NewLine, errors.Select(e => e.Message));
         }
-        return UpdateTerminalJobStatusWithRetry(request, status, error);
+        return UpdateTerminalJobStatusWithRetry(request, status, error, infected);
     }
 
     public async Task<Result> Handle(ExecutePipelineJob request, CancellationToken cancellationToken)
@@ -347,7 +351,7 @@ public class ProcessPipelineJobHandler(
             var result = await ExecuteBrunnhilde(request, workspace, cancellationToken);
 
             if (!result.CleanupProcessJob)
-                await UpdateTerminalJobStatusWithRetry(request, result.Status, result.Errors);
+                await UpdateTerminalJobStatusWithRetry(request, result.Status, result.Errors, result.Infected);
 
             logger.LogInformation("Execute Brunnhilde result test {Status} {Errors} ", result.Status, result.Errors);
             return result.Status == PipelineJobStates.Completed
@@ -777,7 +781,7 @@ public class ProcessPipelineJobHandler(
                 logger.LogInformation("Job {JobIdentifier} and deposit {DepositId} pipeline run metadataCreated status logged",
                     request.JobIdentifier, request.DepositId);
 
-            var metsResult = await AddObjectsToMets(request, depositPath);
+            var (metsResult, infected) = await AddObjectsToMets(request, depositPath);
 
             // Without this METS update none of the run's outputs (format, PRONOM, virus scan, Exif)
             // are recorded, so the run hasn't succeeded - reporting Completed here would leave the
@@ -822,9 +826,17 @@ public class ProcessPipelineJobHandler(
             // does it atomically with the status write when the run's own user still holds it
             // (issue #299). There is nothing left for Pipeline API to retry or fail on here.
             logger.LogInformation("Returning a completed status for job {JobIdentifier} for deposit {DepositId}.", request.JobIdentifier, workspaceManager.Deposit.Id);
+            if (infected.Count > 0)
+            {
+                // Still Completed: the scan worked. The job says what it found, so a caller that
+                // polls for Completed can't take it to mean clean (#551).
+                logger.LogWarning("Pipeline job run {JobIdentifier} for deposit {DepositId} found a virus in {Count} file(s): {Files}",
+                    request.JobIdentifier, request.DepositId, infected.Count, string.Join(", ", infected));
+            }
             return new ProcessPipelineResult
             {
-                Status = PipelineJobStates.Completed
+                Status = PipelineJobStates.Completed,
+                Infected = infected.Count > 0 ? infected : null
             };
 
         }
@@ -1199,7 +1211,11 @@ public class ProcessPipelineJobHandler(
     /// </summary>
     /// <param name="request"></param>
     /// <param name="depositPath"></param>
-    private async Task<Result<ItemsAffected>> AddObjectsToMets(ExecutePipelineJob request, string depositPath)
+    /// <returns>
+    /// The result of the METS update, and the files in which the scan found a virus (#551), read
+    /// from the same refreshed view of the deposit that the METS is updated from.
+    /// </returns>
+    private async Task<(Result<ItemsAffected>, List<InfectedFile>)> AddObjectsToMets(ExecutePipelineJob request, string depositPath)
     {
         // refresh: false here too - a fresh Deposit/METS ETag is needed (the folder/file creation
         // above has since changed it), but the file-system tree itself gets rebuilt unconditionally
@@ -1242,7 +1258,7 @@ public class ProcessPipelineJobHandler(
             .OfType<WorkingBase>()
             .ToList();
 
-        return await workspaceManager.AddItemsToMets(wbsToAdd, request.GetUserName());
+        return (await workspaceManager.AddItemsToMets(wbsToAdd, request.GetUserName()), contentRoot.GetInfectedFiles());
     }
 
 

@@ -275,7 +275,10 @@ public class ResourceMutator(
             LastModifiedBy = GetAgentUri(entity.RunUser),
             RunUser = entity.RunUser,
             Errors = errors.Count != 0 ? errors.ToArray<Error>() : null,
-            Deposit = entity.Deposit
+            Deposit = entity.Deposit,
+            Infected = string.IsNullOrEmpty(entity.Infected)
+                ? null
+                : System.Text.Json.JsonSerializer.Deserialize<List<DigitalPreservation.Common.Model.Import.InfectedFile>>(entity.Infected)
         };
         return processPipelineResult;
     }

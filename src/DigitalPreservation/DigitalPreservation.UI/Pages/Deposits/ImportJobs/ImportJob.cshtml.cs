@@ -69,12 +69,37 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         [FromRoute] string importJobId,
         [FromForm] bool suppressActivityStreamEvent,
         [FromForm] int notScannedCount,
-        [FromForm] bool confirmNotScanned)
+        [FromForm] bool confirmNotScanned,
+        [FromForm] int infectedCount,
+        [FromForm] bool confirmInfected,
+        [FromForm] string[]? infectedPath,
+        [FromForm] string[]? infectedFound,
+        [FromForm] string[]? infectedDigest)
     {
+        if (InfectedRefusal(infectedCount, confirmInfected) is { } infectedRefusal)
+        {
+            TempData[TempDataKeys.Error] = infectedRefusal;
+            return Redirect($"/deposits/{depositId}/importjobs/diff");
+        }
+
         if (NotScannedRefusal(notScannedCount, confirmNotScanned) is { } refusal)
         {
             TempData[TempDataKeys.Error] = refusal;
             return Redirect($"/deposits/{depositId}/importjobs/diff");
+        }
+
+        // Only now that nothing on this page stops the import: the tick is recorded against the
+        // deposit, for exactly the files this page showed, with the content it showed (#551).
+        // If the deposit has another by now, the API refuses the job and the page shows it.
+        var toAcknowledge = InfectedFilesShown(infectedPath, infectedFound, infectedDigest);
+        if (confirmInfected && toAcknowledge.Count > 0)
+        {
+            var acknowledged = await mediator.Send(new AcknowledgeInfectedFiles(depositId, toAcknowledge), CancellationToken.None);
+            if (acknowledged.Failure)
+            {
+                TempData[TempDataKeys.Error] = acknowledged.CodeAndMessage();
+                return Redirect($"/deposits/{depositId}/importjobs/diff");
+            }
         }
 
         // Belt and braces: the checkbox is only rendered under the flag, but a posted form is not
@@ -111,6 +136,38 @@ public class ImportJobModel(IMediator mediator, IOptions<FeatureFlagOptions> fea
         notScannedCount > 0 && !confirmNotScanned
             ? $"{notScannedCount} file(s) were not fully virus-scanned. Tick the box to preserve them anyway."
             : null;
+
+    /// <summary>
+    /// #551: when the diff listed files with a virus that nobody has acknowledged, the checkbox
+    /// asking to preserve them anyway is required. Checked here as well as in the browser, and
+    /// again by the API, which refuses a job that includes an unacknowledged infected file.
+    /// </summary>
+    /// <param name="infectedCount">How many unacknowledged infected files the page showed.</param>
+    /// <returns>Why the import can't run yet, or null when it can.</returns>
+    public static string? InfectedRefusal(int infectedCount, bool confirmInfected) =>
+        infectedCount > 0 && !confirmInfected
+            ? $"A virus was found in {infectedCount} file(s). Tick the box to preserve them anyway, or remove them from the deposit."
+            : null;
+
+    /// <summary>
+    /// The infected files the page showed beside the tick box, from its three parallel hidden fields:
+    /// the path, what was found and the file's digest ("-" for a value there isn't one of).
+    /// </summary>
+    public static List<InfectedFile> InfectedFilesShown(string[]? paths, string[]? found, string[]? digests = null)
+    {
+        var files = new List<InfectedFile>();
+        for (var i = 0; i < (paths?.Length ?? 0); i++)
+        {
+            if (!string.IsNullOrWhiteSpace(paths![i]))
+            {
+                files.Add(new InfectedFile { Path = paths[i], VirusFound = At(found, i), Digest = At(digests, i) });
+            }
+        }
+        return files;
+    }
+
+    private static string? At(string[]? values, int i) =>
+        values != null && i < values.Length && values[i] != "-" ? values[i] : null;
 
     public string? ImportJobId { get; set; }
 

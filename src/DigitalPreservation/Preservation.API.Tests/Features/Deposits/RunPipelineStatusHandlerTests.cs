@@ -94,6 +94,42 @@ public class RunPipelineStatusHandlerTests(DatabaseFixture fixture)
         job.Errors.Should().Be("it broke");
     }
 
+    [Fact]
+    public async Task A_Completed_Job_Records_The_Files_In_Which_A_Virus_Was_Found()
+    {
+        // #551: a run that finds a virus still ends completed, so the job has to say what it found.
+        await using var context = fixture.CreateNewPreservationContext();
+        var (depositId, jobId) = await SeedJob(context, PipelineJobStates.Running);
+
+        var result = await Handle(context, depositId, jobId, PipelineJobStates.Completed, infected:
+        [
+            new DigitalPreservation.Common.Model.Import.InfectedFile { Path = "objects/eicar.com", VirusFound = "Win.Test.EICAR_HDB-1" }
+        ]);
+
+        result.Success.Should().BeTrue();
+        var job = await ReloadJob(jobId);
+        job.Status.Should().Be(PipelineJobStates.Completed);
+        job.Infected.Should().Contain("objects/eicar.com").And.Contain("Win.Test.EICAR_HDB-1");
+
+        var mutator = new Preservation.API.Mutation.ResourceMutator(Microsoft.Extensions.Options.Options.Create(
+            new Preservation.API.Mutation.MutatorOptions { Storage = "https://storage.test", Preservation = "https://preservation.test" }));
+        var infected = mutator.MutatePipelineRunJob(job).Infected;
+        infected.Should().ContainSingle();
+        infected![0].Path.Should().Be("objects/eicar.com");
+        infected[0].VirusFound.Should().Be("Win.Test.EICAR_HDB-1");
+    }
+
+    [Fact]
+    public async Task A_Completed_Job_That_Found_No_Virus_Has_No_Infected_List()
+    {
+        await using var context = fixture.CreateNewPreservationContext();
+        var (depositId, jobId) = await SeedJob(context, PipelineJobStates.Running);
+
+        await Handle(context, depositId, jobId, PipelineJobStates.Completed, infected: []);
+
+        (await ReloadJob(jobId)).Infected.Should().BeNull();
+    }
+
     [Theory]
     [InlineData(PipelineJobStates.Completed)]
     [InlineData(PipelineJobStates.CompletedWithErrors)]
@@ -437,7 +473,8 @@ public class RunPipelineStatusHandlerTests(DatabaseFixture fixture)
 
     private static Task<DigitalPreservation.Common.Model.Results.Result> Handle(
         Preservation.API.Data.PreservationContext context,
-        string depositId, string jobId, string status, string? errors = null)
+        string depositId, string jobId, string status, string? errors = null,
+        List<DigitalPreservation.Common.Model.Import.InfectedFile>? infected = null)
     {
         var handler = new RunPipelineStatusHandler(new NullLogger<RunPipelineStatusHandler>(), context);
         var pipelineDeposit = new PipelineDeposit
@@ -446,7 +483,8 @@ public class RunPipelineStatusHandlerTests(DatabaseFixture fixture)
             DepositId = depositId,
             Status = status,
             RunUser = "tester",
-            Errors = errors
+            Errors = errors,
+            Infected = infected
         };
         return handler.Handle(new RunPipelineStatus(pipelineDeposit, Tester), CancellationToken.None);
     }

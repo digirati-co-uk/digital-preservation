@@ -395,6 +395,54 @@ namespace Preservation.API.Data.Migrations
                     b.ToTable("import_jobs", (string)null);
                 });
 
+            modelBuilder.Entity("Preservation.API.Data.Entities.InfectedFileAcknowledgement", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("Acknowledged")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("acknowledged");
+
+                    b.Property<string>("AcknowledgedBy")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("acknowledged_by");
+
+                    b.Property<string>("Deposit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("deposit");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("digest");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("path");
+
+                    b.Property<string>("VirusFound")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("virus_found");
+
+                    b.HasKey("Id")
+                        .HasName("pk_infected_file_acknowledgements");
+
+                    b.HasIndex("Deposit", "Path", "VirusFound", "Digest")
+                        .IsUnique()
+                        .HasDatabaseName("ix_infected_file_acknowledgements_one_per_file");
+
+                    b.ToTable("infected_file_acknowledgements", (string)null);
+                });
+
             modelBuilder.Entity("Preservation.API.Data.Entities.PipelineRunJob", b =>
                 {
                     b.Property<string>("Id")
@@ -425,6 +473,10 @@ namespace Preservation.API.Data.Migrations
                     b.Property<string>("Errors")
                         .HasColumnType("text")
                         .HasColumnName("errors");
+
+                    b.Property<string>("Infected")
+                        .HasColumnType("text")
+                        .HasColumnName("infected");
 
                     b.Property<DateTime>("LastUpdated")
                         .HasColumnType("timestamp with time zone")
