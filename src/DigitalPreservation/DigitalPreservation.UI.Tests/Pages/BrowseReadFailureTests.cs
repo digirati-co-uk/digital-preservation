@@ -55,7 +55,7 @@ public class BrowseReadFailureTests
 
     [Theory]
     [InlineData(ErrorCodes.Tombstone, 410)]
-    [InlineData(ErrorCodes.Unauthorized, 502)] // the API refused the UI's token, not the person's sign-in
+    [InlineData(ErrorCodes.Unauthorized, 502)] // the person's delegated token refused; see the test below
     [InlineData(ErrorCodes.UpstreamUnauthorized, 502)]
     [InlineData(ErrorCodes.UpstreamUnavailable, 503)]
     public void Other_Failures_Are_Not_Shown_As_Not_Found(string errorCode, int expectedStatus)
@@ -71,6 +71,22 @@ public class BrowseReadFailureTests
     {
         BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError, null))!.Value.Message
             .Should().Contain("No reason was given.");
+    }
+
+    [Fact]
+    public void A_Refused_Sign_In_Says_Signing_In_Again_May_Help()
+    {
+        var failure = BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.Unauthorized, "Bearer error"))!.Value;
+
+        failure.StatusCode.Should().Be(502);
+        failure.Message.Should().Contain("Bearer error").And.Contain("Signing out and in again may fix it.");
+    }
+
+    [Fact]
+    public void Only_A_Refused_Sign_In_Suggests_Signing_In_Again()
+    {
+        BrowseModel.ReadFailureFor(Result.Fail(ErrorCodes.UnknownError, "boom"))!.Value.Message
+            .Should().NotContain("Signing out");
     }
 
     [Fact]

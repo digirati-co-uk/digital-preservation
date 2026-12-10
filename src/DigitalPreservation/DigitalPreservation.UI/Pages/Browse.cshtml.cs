@@ -1,4 +1,4 @@
-using System.Xml.Linq;
+﻿using System.Xml.Linq;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.AccessConditions;
 using DigitalPreservation.Common.Model.Import;
@@ -276,11 +276,17 @@ public class BrowseModel(
             return null;
         }
         var status = result.ToProblemDetails().Status ?? (int)HttpStatusCode.InternalServerError;
+        var signInAgain = string.Empty;
         if (status == (int)HttpStatusCode.Unauthorized)
         {
-            // The API refused the UI's own token, not the person's sign-in: a 401 from this page,
-            // with no challenge, would tell a signed-in browser the wrong thing.
+            // The API refused the signed-in person's own delegated token (AuthTokenInjector gets it
+            // with GetAccessTokenForUserAsync), for example after consent was revoked or the token
+            // was invalidated. Signing in again may fix that, so say so. But don't send them there
+            // automatically: if the API goes on refusing (a wrong audience, say), every sign-in would
+            // come straight back here, in a loop. And this page can't answer 401 itself, with no
+            // challenge to go with it, so it answers 502: the API this page depends on refused it.
             status = (int)HttpStatusCode.BadGateway;
+            signInAgain = " The Preservation API didn't accept your sign-in. Signing out and in again may fix it.";
         }
         var reason = result.ErrorMessage.HasText() ? result.ErrorMessage! : "No reason was given.";
         if (reason.Length > MaxReasonLength)
@@ -288,7 +294,7 @@ public class BrowseModel(
             // Some messages carry a whole upstream error page.
             reason = reason[..MaxReasonLength] + "…";
         }
-        return (status, $"The Preservation API couldn't read this ({result.ErrorCode ?? ErrorCodes.UnknownError}): {reason}");
+        return (status, $"The Preservation API couldn't read this ({result.ErrorCode ?? ErrorCodes.UnknownError}): {reason}{signInAgain}");
     }
 
     private async Task<PreservedResource?> TryGetResourceFromCachedArchivalGroup(string? pathUnderRoot, CancellationToken cancellationToken)
