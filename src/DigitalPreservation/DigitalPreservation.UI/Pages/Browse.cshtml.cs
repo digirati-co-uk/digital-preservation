@@ -6,6 +6,7 @@ using DigitalPreservation.Mets;
 using DigitalPreservation.Common.Model.PreservationApi;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Transit;
+using DigitalPreservation.Core.Web;
 using DigitalPreservation.UI.Features.Preservation;
 using DigitalPreservation.UI.Features.Preservation.Requests;
 using DigitalPreservation.UI.Features.Repository.Requests;
@@ -31,6 +32,11 @@ public class BrowseModel(
 {
     public bool HasPredictableIIIFPath { get; set; }
     public PreservedResource? Resource { get; set; }
+
+    /// <summary>
+    /// Why the resource couldn't be read, when the reason isn't that it doesn't exist (#560).
+    /// </summary>
+    public string? ReadFailure { get; set; }
 
     public List<Deposit> ActiveDepositsForArchivalGroupsInContainer { get; set; } = [];
     public string? PathUnderRoot { get; set; }
@@ -62,6 +68,12 @@ public class BrowseModel(
         if (profileResult.Success) AccessConditionProfile = profileResult.Value;
         var resourcePath = $"{PreservedResource.BasePathElement}/{pathUnderRoot ?? string.Empty}";
         Resource = await TryGetResourceFromCachedArchivalGroup(pathUnderRoot, cancellationToken);
+        if (archivalGroupReadFailure is { } groupFailure)
+        {
+            // The resource itself may read, but everything this page shows for it comes from its
+            // Archival Group, so show why that can't be read rather than a page with half of it (#560).
+            return ShowReadFailure(resourcePath, groupFailure);
+        }
         if (Resource != null && CachedArchivalGroup != null)
         {
             Resource.PartOf = CachedArchivalGroup.Id;
@@ -80,6 +92,12 @@ public class BrowseModel(
             if (result.Success)
             {
                 Resource = result.Value;
+            }
+            else if (ReadFailureFor(result) is { } failure)
+            {
+                // Not "not found": the resource may well exist, and saying it doesn't sends whoever
+                // is looking the wrong way (#560, seen in the Fedora 7.0.0 rollback rehearsal).
+                return ShowReadFailure(resourcePath, failure);
             }
         }
 
@@ -227,6 +245,74 @@ public class BrowseModel(
             .RemoveStart("/");
     }
 
+    /// <summary>
+    /// Set when the resource's Archival Group, found through its PartOf, couldn't be read for a
+    /// reason other than not being there.
+    /// </summary>
+    private (int StatusCode, string Message)? archivalGroupReadFailure;
+
+    private PageResult ShowReadFailure(string resourcePath, (int StatusCode, string Message) failure)
+    {
+        logger.LogWarning("Could not read {ResourcePath}: {Message}", resourcePath, failure.Message);
+        ReadFailure = failure.Message;
+        ViewData["Title"] = "This can't be read";
+        Response.StatusCode = failure.StatusCode;
+        return Page();
+    }
+
+    /// <summary>
+    /// Microsoft.Identity.Web's code for "no token could be got for this user without them signing
+    /// in again" (MsalUiRequiredException), as it appears in the failure's message.
+    /// </summary>
+    internal const string SignInRequiredErrorCode = "IDW10502";
+
+    /// <summary>The longest API message shown; the full one is in the log.</summary>
+    public const int MaxReasonLength = 500;
+
+    /// <summary>
+    /// A failed read that isn't a 404, as the status to answer with and a message to show. A 404 is
+    /// null: the page still answers Not Found for that. Anything else, a 500 from the Storage API, a
+    /// refused token, a timeout, a deleted resource, says what happened, with the API's own message,
+    /// because the resource may exist (#560).
+    /// </summary>
+    public static (int StatusCode, string Message)? ReadFailureFor(Result result)
+    {
+        if (result.Success || result.ErrorCode == ErrorCodes.NotFound)
+        {
+            return null;
+        }
+        var status = result.ToProblemDetails().Status ?? (int)HttpStatusCode.InternalServerError;
+        var signInAgain = string.Empty;
+        if (status == (int)HttpStatusCode.Unauthorized)
+        {
+            // A 401 here is one of two things, and the UI can't tell which. Most likely the API
+            // refused the signed-in person's own delegated token (AuthTokenInjector gets it with
+            // GetAccessTokenForUserAsync), for example after consent was revoked; signing in again
+            // may fix that. But the Preservation API also passes on a 401 from the Storage API,
+            // which refused the Preservation API's own credentials; signing in again won't fix that.
+            // So say both. Don't send them to sign in automatically: if the API goes on refusing,
+            // every sign-in would come straight back here, in a loop. And this page can't answer
+            // 401 itself, with no challenge to go with it, so it answers 502.
+            status = (int)HttpStatusCode.BadGateway;
+            signInAgain = " The request wasn't authorised. If it was your sign-in that wasn't accepted, signing out and " +
+                          "in again may fix it. If that doesn't, the problem is between the platform's own services.";
+        }
+        else if (result.ErrorMessage?.Contains(SignInRequiredErrorCode, StringComparison.Ordinal) == true)
+        {
+            // The UI couldn't get a token for the person at all (Microsoft.Identity.Web's
+            // MsalUiRequiredException, which the client reports as UnknownError): typically a
+            // sign-in that has outlived its tokens. Signing in again is the fix.
+            signInAgain = " Your sign-in needs renewing: sign out and in again.";
+        }
+        var reason = result.ErrorMessage.HasText() ? result.ErrorMessage! : "No reason was given.";
+        if (reason.Length > MaxReasonLength)
+        {
+            // Some messages carry a whole upstream error page.
+            reason = reason[..MaxReasonLength] + "…";
+        }
+        return (status, $"The Preservation API couldn't read this ({result.ErrorCode ?? ErrorCodes.UnknownError}): {reason}{signInAgain}");
+    }
+
     private async Task<PreservedResource?> TryGetResourceFromCachedArchivalGroup(string? pathUnderRoot, CancellationToken cancellationToken)
     {
         var resourcePath = $"{PreservedResource.BasePathElement}/{pathUnderRoot}";
@@ -286,6 +372,9 @@ public class BrowseModel(
                 {
                     // If it's partOf an archival group, get the archival group.
                     result = await mediator.Send(new GetResource(preservedResource.PartOf.AbsolutePath), cancellationToken);
+                    archivalGroupReadFailure = ReadFailureFor(result) is { } groupFailure
+                        ? (groupFailure.StatusCode, $"This is part of an Archival Group that couldn't be read. {groupFailure.Message}")
+                        : null;
                     archivalGroupToBeCached = result.Value as ArchivalGroup;
                     if (archivalGroupToBeCached != null)
                     {

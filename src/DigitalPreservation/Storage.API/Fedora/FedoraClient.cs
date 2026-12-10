@@ -105,7 +105,10 @@ internal class FedoraClient(
             {
                 var versions = await GetFedoraVersions(uri);
                 var storageMap = await GetCacheableStorageMap(uri, version, true);
-                MergeVersions(versions!, storageMap.AllVersions);
+                if (MergeVersions(versions!, storageMap.AllVersions) is { } disagreement)
+                {
+                    return Result.Fail<PreservedResource>(ErrorCodes.UnknownError, disagreement);
+                }
                 mementoVersion = versions!.Single(v => v.OcflVersion == version).MementoTimestamp;
             }
             else
@@ -152,7 +155,10 @@ internal class FedoraClient(
         }
         var storageMap = await GetCacheableStorageMap(uri, null, true);
         logger.LogInformation("Obtained StorageMap; Root: {Root}, ObjectPath: {ObjectPath}", storageMap.Root, storageMap.ObjectPath);
-        MergeVersions(versions, storageMap.AllVersions);
+        if (MergeVersions(versions, storageMap.AllVersions) is { } disagreement)
+        {
+            return Result.Fail<ArchivalGroup?>(ErrorCodes.UnknownError, disagreement);
+        }
 
         if(await GetPopulatedContainer(uri, true, true, false) is not ArchivalGroup archivalGroup)
         {
@@ -1174,20 +1180,32 @@ internal class FedoraClient(
             .ToArray();
     }
     
-    private static void MergeVersions(ObjectVersion[] fedoraVersions, ObjectVersion[] ocflVersions)
+    /// <summary>
+    /// Copies each OCFL version onto Fedora's matching memento. Returns why it can't, if Fedora and
+    /// OCFL disagree, and null otherwise. A failed result, not an exception: the Storage API has no
+    /// exception handler, so a throw here reached callers as a 500 with an empty body, and the UI
+    /// could only show a JSON parser error (#560). Seen after a rollback from Fedora 7.0.0, on a group
+    /// that gained a version on 7.0.0 before its index was rebuilt.
+    /// </summary>
+    internal static string? MergeVersions(ObjectVersion[] fedoraVersions, ObjectVersion[] ocflVersions)
     {
         if(fedoraVersions.Length != ocflVersions.Length)
         {
-            throw new InvalidOperationException("Fedora reports a different number of versions from OCFL");
+            return $"Fedora reports a different number of versions from OCFL ({fedoraVersions.Length} in Fedora, " +
+                   $"{ocflVersions.Length} in OCFL). Fedora's index may need rebuilding for this Archival Group.";
         }
         for(int i = 0; i < fedoraVersions.Length; i++)
         {
             if(fedoraVersions[i].MementoTimestamp != ocflVersions[i].MementoTimestamp)
             {
-                throw new InvalidOperationException($"Fedora reports a different MementoTimestamp {fedoraVersions[i].MementoTimestamp} from OCFL: {ocflVersions[i].MementoTimestamp}");
+                return $"Fedora reports a different MementoTimestamp {fedoraVersions[i].MementoTimestamp} from OCFL: {ocflVersions[i].MementoTimestamp}";
             }
+        }
+        for(int i = 0; i < fedoraVersions.Length; i++)
+        {
             fedoraVersions[i].OcflVersion = ocflVersions[i].OcflVersion;
         }
+        return null;
     }
 
 

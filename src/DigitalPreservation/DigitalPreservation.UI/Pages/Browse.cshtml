@@ -118,6 +118,13 @@
 }
 
 <div>
+    @if (Model.ReadFailure != null)
+    {
+        <div class="alert alert-danger" role="alert">
+            <p>@Model.ReadFailure</p>
+            <p class="mb-0">This doesn't mean it isn't there. Try again later, or ask someone who looks after the platform.</p>
+        </div>
+    }
     <status-message key="@TempDataKeys.ContainerError" variant="danger" dismissible="false" />
     <status-message key="@TempDataKeys.ContainerSuccess" variant="success" dismissible="false" />
     <status-message key="@TempDataKeys.ContainerCreated" variant="success" dismissible="false" raw="true" />
