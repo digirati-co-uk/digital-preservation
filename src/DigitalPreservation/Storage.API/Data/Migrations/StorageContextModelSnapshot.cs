@@ -104,6 +104,18 @@ namespace Storage.API.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("received");
 
+                    b.Property<DateTime?>("StagingReservedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("staging_reserved_at");
+
+                    b.Property<long?>("StagingReservedBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("staging_reserved_bytes");
+
+                    b.Property<DateTime?>("StagingWaitingSince")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("staging_waiting_since");
+
                     b.HasKey("Id")
                         .HasName("pk_import_jobs");
 

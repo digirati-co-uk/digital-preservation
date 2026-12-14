@@ -47,11 +47,40 @@ public class ImportJobReapService(
                 {
                     logger.LogError("Import job commit reconciliation failed: {Message}", reconciled.ErrorMessage);
                 }
+
+                await RequeueLostStagingWaits(scope.ServiceProvider, store, stoppingToken);
             }
         }
         catch (OperationCanceledException e)
         {
             logger.LogInformation(e, $"Stopping {nameof(ImportJobReapService)}");
+        }
+    }
+
+    /// <summary>
+    /// A job waiting for Fedora staging (issue #461) is re-sent to the queue by the importer each time
+    /// it is refused. If the importer died between taking the message and re-sending it, nothing would
+    /// ever try the job again, and, being the oldest waiting job, it would hold up every newer one. So a
+    /// job that has waited twice the retry delay is queued again here. If its message wasn't lost after
+    /// all, the second delivery is harmless: only one can claim the job.
+    /// </summary>
+    private async Task RequeueLostStagingWaits(IServiceProvider services, IImportJobResultStore store,
+        CancellationToken stoppingToken)
+    {
+        var olderThan = TimeSpan.FromSeconds(2 * importJobOptions.Value.StagingWaitDelaySeconds);
+        var stale = await store.TakeStaleStagingWaits(olderThan, stoppingToken);
+        if (stale.Failure)
+        {
+            logger.LogError("Import job staging-wait sweep failed: {Message}", stale.ErrorMessage);
+            return;
+        }
+
+        var queue = services.GetRequiredService<IImportJobQueue>();
+        foreach (var jobIdentifier in stale.Value!)
+        {
+            logger.LogWarning("Import job {JobIdentifier} has waited for Fedora staging for over {OlderThan}; queuing it again",
+                jobIdentifier, olderThan);
+            await queue.QueueRequest(jobIdentifier, stoppingToken);
         }
     }
 }

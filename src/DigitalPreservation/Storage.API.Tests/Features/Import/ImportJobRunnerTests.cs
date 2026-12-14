@@ -197,14 +197,97 @@ public class ImportJobRunnerTests
             .MustHaveHappenedOnceExactly();
     }
 
-    private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store) =>
-        new(NullLogger<ImportJobRunner>.Instance, mediator, store, ScopeFactoryFor(store), DefaultImportJobOptions);
+    [Fact]
+    public async Task A_Job_Bigger_Than_The_Whole_Staging_Budget_Is_Failed_Without_Being_Admitted_Or_Run()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup, new ImportJob
+        {
+            ArchivalGroup = GoodGroup,
+            BinariesToAdd = [new Binary { Id = new Uri(GoodGroup + "/big.bin"), Size = 2_000 }]
+        });
+        var queue = A.Fake<IImportJobQueue>();
+        var options = Options.Create(new ImportJobOptions { StagingBudgetBytes = 1_000, StagingAllowancePerResourceBytes = 0 });
 
-    private static IImportJobResultStore Store(Uri archivalGroup)
+        await Runner(mediator, store, queue, options).Execute(JobId, CancellationToken.None);
+
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r => r.Status == ImportJobStates.CompletedWithErrors
+                                                     && r.Errors!.Any(e => e.Message.Contains("staging"))),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => store.TryAdmit(A<string>._, A<long>._, A<long?>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => queue.RequeueRequest(A<string>._, A<TimeSpan>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task A_Job_That_Must_Wait_For_Staging_Is_Requeued_With_The_Delay_And_Not_Run()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => store.TryAdmit(JobId, A<long>._, A<long?>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new StagingAdmissionResult(StagingAdmission.WaitForStaging, 900)));
+        var queue = A.Fake<IImportJobQueue>();
+        var options = Options.Create(new ImportJobOptions { StagingBudgetBytes = 1_000, StagingWaitDelaySeconds = 120 });
+
+        await Runner(mediator, store, queue, options).Execute(JobId, CancellationToken.None);
+
+        A.CallTo(() => queue.RequeueRequest(JobId, TimeSpan.FromSeconds(120), A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => store.Heartbeat(A<string>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => store.SaveFinalImportJobResult(A<string>._, A<ImportJobResult>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task A_Second_Delivery_Of_A_Job_Already_Running_Is_Ignored()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => store.TryAdmit(JobId, A<long>._, A<long?>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new StagingAdmissionResult(StagingAdmission.NotClaimable)));
+        var queue = A.Fake<IImportJobQueue>();
+
+        await Runner(mediator, store, queue, DefaultImportJobOptions).Execute(JobId, CancellationToken.None);
+
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => store.SaveFinalImportJobResult(A<string>._, A<ImportJobResult>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+        A.CallTo(() => queue.RequeueRequest(A<string>._, A<TimeSpan>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    [Fact]
+    public async Task Without_A_Budget_The_Job_Is_Still_Admitted_With_Its_Estimate_So_It_Is_Claimed_Once()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup, new ImportJob
+        {
+            ArchivalGroup = GoodGroup,
+            BinariesToAdd = [new Binary { Id = new Uri(GoodGroup + "/a.bin"), Size = 5_000 }]
+        });
+
+        await Runner(mediator, store, A.Fake<IImportJobQueue>(), DefaultImportJobOptions).Execute(JobId, CancellationToken.None);
+
+        A.CallTo(() => store.TryAdmit(JobId, 5_000 + 64 * 1024, null, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+    }
+
+    private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store) =>
+        Runner(mediator, store, A.Fake<IImportJobQueue>(), DefaultImportJobOptions);
+
+    private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store, IImportJobQueue queue,
+        IOptions<ImportJobOptions> options) =>
+        new(NullLogger<ImportJobRunner>.Instance, mediator, store, ScopeFactoryFor(store), options, queue);
+
+    private static IImportJobResultStore Store(Uri archivalGroup, ImportJob? importJob = null)
     {
         var store = A.Fake<IImportJobResultStore>();
         A.CallTo(() => store.GetImportJob(JobId, A<CancellationToken>._))
-            .Returns(Result.OkNotNull<ImportJob?>(new ImportJob { ArchivalGroup = archivalGroup }));
+            .Returns(Result.OkNotNull<ImportJob?>(importJob ?? new ImportJob { ArchivalGroup = archivalGroup }));
+        // Admitted unless a test says otherwise (issues #446 and #461).
+        A.CallTo(() => store.TryAdmit(A<string>._, A<long>._, A<long?>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new StagingAdmissionResult(StagingAdmission.Admitted)));
         A.CallTo(() => store.GetImportJobResult(JobId, A<CancellationToken>._))
             .Returns(Result.OkNotNull<ImportJobResult?>(new ImportJobResult
             {

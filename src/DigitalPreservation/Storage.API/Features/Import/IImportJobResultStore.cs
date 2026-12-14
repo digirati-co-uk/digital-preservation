@@ -33,6 +33,28 @@ public interface IImportJobResultStore
     public Task<Result> Heartbeat(string jobIdentifier, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Admits a queued job to run (issues #446 and #461), in one database transaction under an
+    /// advisory lock, so admissions by several importers at once are taken one at a time:
+    /// <list type="bullet">
+    /// <item>A job that is no longer active, or has already started, is <see cref="StagingAdmission.NotClaimable"/>.</item>
+    /// <item>With a <paramref name="stagingBudgetBytes"/>, the job waits if an older job is already waiting for
+    /// staging, or if its estimate doesn't fit beside the active jobs' reservations.</item>
+    /// <item>Otherwise its reservation and its first heartbeat are written together: the job is claimed.</item>
+    /// </list>
+    /// The reservation needs no release step: it only counts while the job is active.
+    /// </summary>
+    public Task<Result<StagingAdmissionResult>> TryAdmit(
+        string jobIdentifier, long estimateBytes, long? stagingBudgetBytes, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Jobs that have waited for staging longer than <paramref name="olderThan"/> without being admitted,
+    /// for the reap sweep to queue again: their delayed message may have been lost (issue #461). Each is
+    /// marked as just checked, so it isn't returned again until another <paramref name="olderThan"/> passes.
+    /// Queuing one that wasn't lost is harmless: <see cref="TryAdmit"/> lets only one delivery claim it.
+    /// </summary>
+    public Task<Result<List<string>>> TakeStaleStagingWaits(TimeSpan olderThan, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The executor's own "still running" write, made before it touches Fedora. Conditional like
     /// <see cref="SaveFinalImportJobResult"/>: only applied while the row is still Active, so a job
     /// already reaped as abandoned (a stalled heartbeat while the executor was, in fact, still about

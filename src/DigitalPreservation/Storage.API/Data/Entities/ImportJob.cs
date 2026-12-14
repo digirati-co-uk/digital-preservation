@@ -39,4 +39,22 @@ public class ImportJob
 
     /// <summary>The Fedora transaction being committed, saved with <see cref="CommitStarted"/>.</summary>
     public Uri? CommitTransaction { get; set; }
+
+    /// <summary>
+    /// The bytes of Fedora's staging disk this job reserved when it was admitted (issue #461), written
+    /// by <see cref="Storage.API.Features.Import.IImportJobResultStore.TryAdmit"/> together with the
+    /// job's first heartbeat. Counts against the staging budget while the job is <see cref="Active"/>,
+    /// so ending the job, however it ends, releases it.
+    /// </summary>
+    public long? StagingReservedBytes { get; set; }
+
+    /// <summary>When <see cref="StagingReservedBytes"/> was reserved, by the database's clock.</summary>
+    public DateTime? StagingReservedAt { get; set; }
+
+    /// <summary>
+    /// Set while the job is waiting for staging capacity, by the database's clock: since its first
+    /// refusal, until it's admitted. The reap sweep re-queues a job that has waited much longer than
+    /// the retry delay (its re-sent message may have been lost).
+    /// </summary>
+    public DateTime? StagingWaitingSince { get; set; }
 }

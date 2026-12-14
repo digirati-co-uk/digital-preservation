@@ -169,7 +169,8 @@ public class ImportJobOneActivePerArchivalGroupTests(DatabaseFixture fixture)
         var committing = NewArchivalGroup();
         var alone = NewArchivalGroup();
         var now = DateTime.UtcNow;
-        dbContext.ImportJobs.AddRange(
+        ImportJobEntity[] seed =
+        [
             Job("running", duplicated, received: now.AddMinutes(-30), heartbeat: now.AddMinutes(-1)),
             Job("waiting-newer", duplicated, received: now.AddMinutes(-5), heartbeat: null,
                 errors: [new Error { Message = "an earlier problem" }]),
@@ -177,8 +178,19 @@ public class ImportJobOneActivePerArchivalGroupTests(DatabaseFixture fixture)
             Job("finished", duplicated, received: now.AddHours(-2), heartbeat: null, active: false),
             Job("alone", alone, received: now.AddMinutes(-5), heartbeat: null),
             Job("committing", committing, received: now.AddMinutes(-40), heartbeat: now.AddMinutes(-20), commitStarted: now.AddMinutes(-21)),
-            Job("heartbeating-later", committing, received: now.AddMinutes(-2), heartbeat: now.AddMinutes(-1)));
-        await dbContext.SaveChangesAsync(TestContext.Current.CancellationToken);
+            Job("heartbeating-later", committing, received: now.AddMinutes(-2), heartbeat: now.AddMinutes(-1))
+        ];
+        // SQL naming only the columns this older schema has: EF would insert every column of today's
+        // model, and any column added since (such as #461's staging columns) doesn't exist yet.
+        foreach (var job in seed)
+        {
+            await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO import_jobs (id, archival_group, import_job_json, import_job_result_json, active,
+                                         received, end_time, import_job_result_uri, last_heartbeat, commit_started)
+                VALUES ({job.Id}, {job.ArchivalGroup.ToString()}, {job.ImportJobJson}, {job.ImportJobResultJson}, {job.Active},
+                        {job.Received}, {job.EndTime}, {job.ImportJobResultUri?.ToString()}, {job.LastHeartbeat}, {job.CommitStarted})
+                """, TestContext.Current.CancellationToken);
+        }
 
         await migrator.MigrateAsync(cancellationToken: TestContext.Current.CancellationToken);
 

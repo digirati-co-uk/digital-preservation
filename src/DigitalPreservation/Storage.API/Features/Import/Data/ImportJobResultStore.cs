@@ -500,6 +500,101 @@ public class ImportJobResultStore(
         }
     }
 
+    // Any fixed key will do: it only has to be the same for every admission (issues #446 and #461).
+    private const long StagingAdmissionLockKey = 446_461;
+
+    public async Task<Result<StagingAdmissionResult>> TryAdmit(
+        string jobIdentifier, long estimateBytes, long? stagingBudgetBytes, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+            // Postgres's default isolation (read committed) would let two admissions both see room for
+            // the last space; the lock makes them take turns, across every importer.
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT pg_advisory_xact_lock({StagingAdmissionLockKey})", cancellationToken);
+
+            var job = await dbContext.ImportJobs
+                .AsNoTracking()
+                .Where(ij => ij.Id == jobIdentifier)
+                .Select(ij => new { ij.Active, ij.LastHeartbeat, ij.Received })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (job == null || !job.Active || job.LastHeartbeat != null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return Result.OkNotNull(new StagingAdmissionResult(StagingAdmission.NotClaimable));
+            }
+
+            long reservedByOthers = 0;
+            var olderJobWaiting = false;
+            if (stagingBudgetBytes.HasValue)
+            {
+                reservedByOthers = await dbContext.ImportJobs
+                    .Where(ij => ij.Active && ij.Id != jobIdentifier && ij.StagingReservedBytes != null)
+                    .SumAsync(ij => ij.StagingReservedBytes ?? 0, cancellationToken);
+                // First come, first served: without this, a stream of small jobs could keep a large
+                // one waiting for ever.
+                olderJobWaiting = job.Received != null && await dbContext.ImportJobs
+                    .AnyAsync(ij => ij.Active && ij.Id != jobIdentifier
+                                    && ij.LastHeartbeat == null && ij.StagingWaitingSince != null
+                                    && ij.Received < job.Received, cancellationToken);
+
+                if (olderJobWaiting || reservedByOthers + estimateBytes > stagingBudgetBytes.Value)
+                {
+                    await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                        UPDATE import_jobs
+                        SET staging_waiting_since = coalesce(staging_waiting_since, now())
+                        WHERE id = {jobIdentifier} AND active
+                        """, cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    return Result.OkNotNull(new StagingAdmissionResult(
+                        StagingAdmission.WaitForStaging, reservedByOthers, olderJobWaiting));
+                }
+            }
+
+            // The reservation and the first heartbeat together: from here the job is running, so a
+            // second delivery of its message finds it NotClaimable above.
+            var claimed = await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE import_jobs
+                SET staging_reserved_bytes = {estimateBytes},
+                    staging_reserved_at = now(),
+                    staging_waiting_since = NULL,
+                    last_heartbeat = now()
+                WHERE id = {jobIdentifier} AND active AND last_heartbeat IS NULL
+                """, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return Result.OkNotNull(new StagingAdmissionResult(
+                claimed > 0 ? StagingAdmission.Admitted : StagingAdmission.NotClaimable, reservedByOthers));
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Could not admit import job {JobIdentifier}: {Message}", jobIdentifier, e.Message);
+            return Result.Fail<StagingAdmissionResult>(ErrorCodes.UnknownError, e.Message);
+        }
+    }
+
+    public async Task<Result<List<string>>> TakeStaleStagingWaits(TimeSpan olderThan, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var seconds = olderThan.TotalSeconds;
+            var ids = await dbContext.Database.SqlQuery<string>($"""
+                UPDATE import_jobs
+                SET staging_waiting_since = now()
+                WHERE active AND last_heartbeat IS NULL
+                  AND staging_waiting_since IS NOT NULL
+                  AND staging_waiting_since < now() - make_interval(secs => {seconds})
+                RETURNING id AS "Value"
+                """).ToListAsync(cancellationToken);
+            return Result.OkNotNull(ids);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, e.Message);
+            return Result.Fail<List<string>>(ErrorCodes.UnknownError, e.Message);
+        }
+    }
+
     public async Task<Result<bool>> SaveFinalImportJobResult(
         string jobIdentifier, ImportJobResult importJobResult, CancellationToken cancellationToken)
     {
