@@ -11,7 +11,8 @@ staging disk that fills partway through an import fails that import late, and it
 other open transaction on the same disk.
 
 This page records **what we measured**, then **the admission rule** for #446 and #450 to build on.
-It's a design: none of it is implemented yet.
+The rule is implemented in [#569](https://github.com/digirati-co-uk/digital-preservation/pull/569),
+with #446's concurrent imports. That PR is in review; section 4 below says how it implements the rule.
 
 ## 1. What we measured (dev, Fedora 6.5.1 to 7.1.0, December 2026)
 
@@ -188,3 +189,28 @@ It still gives two things:
   commit.
 - **After an importer restart,** the job's reservation goes once it's reaped, and Fedora's staging
   has already gone (`EBSFilesystemUtilized`).
+
+## 4. How #569 implements it
+
+| Design | In the code |
+|---|---|
+| The estimate | `StagingEstimate.Bytes`, with `ImportJobs:StagingAllowancePerResourceBytes` (default 64 KiB) |
+| The budget | `ImportJobs:StagingBudgetBytes`. Unset by default, which admits everything. Required when `ImportJobs:MaxConcurrentJobs` is above 1 |
+| The reservation, under the lock | `ImportJobResultStore.TryAdmit`, using `pg_advisory_xact_lock`, and the `staging_reserved_bytes` and `staging_reserved_at` columns |
+| Waiting, oldest first | `staging_waiting_since`, and a re-send through `IImportJobQueue.RequeueRequest` after `ImportJobs:StagingWaitDelaySeconds` (default 300) |
+| A job that can never fit | Failed in `ImportJobRunner` before admission |
+| The sweep for lost waits | `ImportJobReapService`, which re-queues jobs waiting longer than twice the delay |
+| Release | Nothing extra: a reservation only counts while its job is active |
+
+**One thing beyond the design:**
+- **What it does:** admitting a job also writes its first heartbeat, in the same statement, and that
+  **claims** the job.
+- **Why:** SQS can deliver a message twice. With one worker that was harmless, but with two, both
+  could run the same job.
+- **Effect:** a second delivery now finds the job already started, and ignores it, whether or not a
+  budget is set.
+
+The settings, and #446's other two limits (Fedora's database pool and the importer's memory), are in
+[deployment.md](./deployment.md), under "Concurrent jobs, and Fedora's staging disk", once #569 is
+merged.
+
