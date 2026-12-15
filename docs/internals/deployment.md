@@ -246,7 +246,7 @@ A notice for any other service needs no action beyond a restart at a convenient 
 
 ## Rolling out the RFC 010 changes to test and production (#465)
 
-This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Section E covers #440. Section F covers #452, the Fedora 7.0.0 upgrade: it is a skeleton until the rollback has been rehearsed on dev. #443 needs no section: its setting stays off (decision D2).
+This is the plan for taking steps 1 to 3 of #439 from dev to test and production, and for undoing each change. It must be agreed before any of them reaches test or production. Section E covers #440. Section F covers #452, the Fedora 7.1.0 upgrade, rehearsed on dev. #443 needs no section: its setting stays off (decision D2).
 
 ### What changes, and where it is now
 
@@ -259,7 +259,7 @@ Status as of 10 December 2026:
 | **C.** preservation-ops #89 + #92 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names | **Fedora** | ✅ applied and tested (#92 merged 2 Dec) | – (task definition `dlip-pres-test-fedora:5`) | – (`dlip-pres-prod-fedora:6`) |
 | **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0`: the release brings 46 commits and 2 migrations | – runs an image from 27 October (about `v1.3.4`): the release brings all of `v1.4.0` as well, and **6 migrations**. This is the first full release to production since October |
 | **E.** preservation-ops #94 | The Storage API and importer reach Fedora through an internal load balancer, over HTTP (#440, decision D3) | **Fedora, the Storage API and the importer** | ✅ applied and tested, 8 Dec (results on #440) | – | – |
-| **F.** Fedora 7.0.0 (#452, decision D5). Dev: uol-dlip/preservation-ops#96 | Fedora's image moves to `7.0.0-tomcat10`. Its database is migrated, and can't go back without a restore | **Fedora** | ✅ **On 7.0.0 since 10 Dec, 13:46 UTC** (R7, from preservation-ops#96). G3, G5 and G8 pass; G4 and part 3 of the rehearsal (R8) to do. Results on #452 | – (6.5.1) | – (6.5.1) |
+| **F.** Fedora 7.1.0 (#452, decision D5). Dev: uol-dlip/preservation-ops#96, then #97 | Fedora's image moves to `7.1.0-tomcat10`, with the S3 acquisition timeout. Its database is migrated, and can't go back without the copy | **Fedora** | ✅ **On 7.1.0 since 10 Dec, 16:14 UTC** (preservation-ops#97; 7.0.0 from 13:46 that day). Every gate passes, and the whole rollback rehearsal passed again from 7.1.0 on 14 Dec (R8). Metrics through preservation-ops#99. Results on #452 | – (6.5.1) | – (6.5.1) |
 | digital-preservation #516 | Runbook corrections | Nothing | Documentation | | |
 
 ### Before any window
@@ -489,20 +489,23 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
   - Base only after services: the services stack reads the internal load balancer's and the zone's outputs from base.
   - A job saved mid-commit during the switch keeps the internal URL. Without #540 (see step 3), the reconciler would use it as stored, so check `select id from import_jobs where active and commit_transaction is not null` first, as in step 3.
 
-### F. Fedora 7.0.0: #452 (per environment, its own window)
+### F. Fedora 7.1.0: #452 (per environment, its own window)
 
-**Both parts of the dev rehearsal have run:** part 1 (the database only) on 9 December 2026 and part 2 (imports on 7.0.0, then roll back) on 10 December. Their results, and the rollback procedure they give, are written in below. **R7 ran on 10 December: dev is on 7.0.0, and G3, G5 and G8 pass.** **What's left before test:** G4; part 3 of the rehearsal (R8), because reindexing a large group fails on 6.5.1's default settings; the tombstone check (see "Not yet known"); and agreement on the three decisions marked *(proposed)*.
+**The target is Fedora 7.1.0** (decision D5, 10 December 2026). 7.0.0, the original proposal, **can't commit a file of 8 MiB or more**: its release ships mismatched AWS SDK and CRT jars (fcrepo#2359), so every such commit fails with `409`. G4 found it on dev, after G3, G5 and G8 had passed on 7.0.0, so the e2e suite commits no file that size. 7.1.0 (released 26 November) fixes it, and also releases fcrepo#2327 (the S3 acquisition timeout), #2331 (needed by #450) and #2357 (a containment index on PostgreSQL 16).
+
+**The dev rehearsal is complete.** Parts 1 and 2 ran on 7.0.0 (9 and 10 December), and the whole rehearsal ran again from 7.1.0 on 14 December, with a 2,797-file group (R8). Dev is on 7.1.0, and every gate passes. Results below that were found on 7.0.0 say so; 7.1.0 repeated each of them. **What's left before test:** agreement on the three decisions marked *(proposed)*; the tombstone check, or keeping deletes frozen; and ops#98's session-timeout variable for test.
 
 What changes, per environment:
-- **Fedora's image:** `6.5.1-tomcat9@sha256:7f82…` becomes `fcrepo/fcrepo:7.0.0-tomcat10@sha256:9f52cfa0ef2dc0f3171e4df9d34d7f12b6352af293fc4f85f9aef34900188b62` (ops PRs, one per environment: dev is uol-dlip/preservation-ops#96, merged 10 Dec; test and production *(to come)*). **Nothing else in the task definition changes:**
+- **Fedora's image:** `6.5.1-tomcat9@sha256:7f82…` becomes `fcrepo/fcrepo:7.1.0-tomcat10@sha256:fcf0ed1380b9f45975c15faea6cd405871ebe6501366db6b87032f4d2ebdbadd` (ops PRs, one per environment: dev is uol-dlip/preservation-ops#96 then #97, merged 10 Dec; test and production *(to come)*).
+- **One property is added:** `FC_fcrepo_ocfl_s3_timeout_acquisition_seconds = 300`. From 7.1.0 (fcrepo#2314 and #2327), #442's wait for one of Fedora's S3 connections is the acquisition property, and the connection property is only the TCP connect timeout. Dev keeps both at 300; whether the connect timeout should go back to its default is open on #452. **Otherwise nothing in the task definition changes:**
   - both images start the same way (`catalina.sh run`, no entrypoint, the same environment variable names), on JDK 21 and Tomcat 10 in place of JDK 11 and Tomcat 9;
-  - our `CATALINA_OPTS` sets only `fcrepo.home`, `fcrepo.log` and `fcrepo.log.kernel`, which 7.0.0 has;
-  - all 15 `fcrepo.*` properties that ops sets through `FC_*` exist in 7.0.0, including #442's S3 timeout.
-- **Fedora's database is migrated on first start, and can't be used by 6.5.1 afterwards.** Flyway goes from 9.22.3 to 11.20.3 and the checksum of `R__Create_search.sql` changes. On dev the migration reran that one script: it added indexes and a row in `flyway_schema_history`, and changed no table, column or data. This is the one step in the RFC 010 plan that isn't undone by applying the old image again.
+  - our `CATALINA_OPTS` sets only `fcrepo.home`, `fcrepo.log` and `fcrepo.log.kernel`, which 7.1.0 has;
+  - all 15 `fcrepo.*` properties that ops sets through `FC_*` exist in 7.1.0, including #442's S3 timeout.
+- **Fedora's database is migrated on first start, and can't be used by 6.5.1 afterwards.** Flyway goes from 9.22.3 to 13.13.0, and the checksums of `R__Create_containment.sql` (fcrepo#2357's index) and `R__Create_search.sql` change. On dev, going straight from 6.5.1 to 7.1.0, the migration reran those two scripts: it added indexes and two rows in `flyway_schema_history` (6 and 7), and changed no table, column or data. This is the one step in the RFC 010 plan that isn't undone by applying the old image again.
 - **The Storage API reads Fedora's database directly** (`FedoraDB`: the `containment`, `simple_search` and `search_rdf_type` tables), besides Fedora's HTTP responses. Those tables are the same in both versions. A column change there would break the Storage API with no JSON-LD involved, so check this again for any later Fedora version.
-- `fcrepo.metrics.enabled`, as a **separate, later** change: don't turn it on in the same window as the upgrade.
+- `fcrepo.metrics.enabled`, as a **separate** change (uol-dlip/preservation-ops#99: a collector sidecar sends them to CloudWatch; on dev since 14 Dec): don't turn it on in the same window as the upgrade.
 
-**The OCFL storage layout doesn't change.** Both versions use ocfl-java 2.2.1, though Fedora's own storage layer over it changes version (`fcrepo-storage-ocfl` 6.4.0 in 6.5.1, 7.0.0 in 7.0.0). Part 2 showed it: 6.5.1 read, and added versions to, objects 7.0.0 wrote, and every version verified byte for byte (R4, question 3).
+**The OCFL storage layout doesn't change.** 6.5.1 uses ocfl-java 2.2.1 and 7.1.0 uses 2.2.3, with Fedora's own storage layer over it changing version too (`fcrepo-storage-ocfl` 6.4.0, then 7.1.0); the code that writes OCFL is unchanged (RFC 010 section 2, rechecked on #452). The rehearsals showed it: 6.5.1 read, and added versions to, objects 7.0.0 and 7.1.0 wrote, and every version verified byte for byte (R4, question 3, and R8).
 
 #### The rule: the code first, then Fedora, never both
 
@@ -513,7 +516,7 @@ So each step can be undone on its own: a bad release is rolled back without touc
 
 **While any environment runs 6.5.1, or might be rolled back to it:**
 - `FedoraClient` reads both versions' responses, and nothing that removes 6.5.1 support is merged;
-- CI runs both contract suites, `*651Tests` and `*700Tests`. Don't remove the 6.5.1 ones when dev moves to 7.0.0.
+- CI runs both contract suites, `*651Tests` and the 7.x suite (#566 moves it to 7.1.0). Don't remove the 6.5.1 ones now that dev is on 7.1.0.
 
 #### Gates on dev, before test
 
@@ -525,12 +528,12 @@ Each one is recorded on #452, with the e2e run linked.
 |---|---|---|
 | G1 | Full e2e green on **6.5.1** with #545 **and #553** deployed | ✅ 72 of 72 with #545 (9 Dec); 71 of 72 with #553 (10 Dec), the one failure `iiifBuilderE2E`, the external builder, failing the same way on `main` before this |
 | G2 | Reading the wide Archival Group (2,796 files in one folder) through the Storage API on 6.5.1 with #545 **and #553**: same result, and no slower | ✅ 9 Dec (#545) and 10 Dec (#553). All 2,796 children read. The browse took 779 s and 755 s, nearly all of it Fedora's own `GET …/objects` (#244's known problem); the Storage API's own work was about 0.5 s. No `FedoraJsonLdShapeException` in any log |
-| G3 | Full e2e green on **7.0.0** | ✅ 10 Dec: 72 of 72 ([run 48571969927](https://github.com/digirati-co-uk/digital-preservation-e2e-tests/actions/runs/48571969927)). An earlier run doesn't count: #555 deployed in the middle of it, and its status cell change broke the e2e pipeline helper (fixed by #563) |
-| G4 | The large import (2,796 files, 38.7 GB) and a file over 5 GB complete on 7.0.0. Timings recorded beside #443's runs | To do, when dev is quiet. R8 follows it |
-| G5 | The manual smoke test below passes on 7.0.0 | ✅ 10 Dec, **except a rename**: the UI's deposit page offered none. The wide group browsed in 702.5 s (755 s on 6.5.1, #244). Tombstones were tested on empty containers, because the platform can't delete an Archival Group: without purge, re-creating is a `409` (Tombstone); with purge it succeeds. The runbook's `curl` commands are unchanged |
+| G3 | Full e2e green on **7.1.0** | ✅ 10 Dec: 71 of 72 ([run 48609067314](https://github.com/digirati-co-uk/digital-preservation-e2e-tests/actions/runs/48609067314)), the one failure the external IIIF builder; then 72 of 72 twice on 14 Dec. (On 7.0.0, 72 of 72 too, though 7.0.0 couldn't commit large files: the suite has none) |
+| G4 | The large import (2,796 files, 38.7 GB) and a file over 5 GB complete on 7.1.0. Timings recorded beside #443's runs | ✅ 10 Dec. The 10 GiB file: commit 48.7 s, SHA-256 read back and matched. The 38.7 GB import: commit 1,546 s (6.5.1: 1,557 s), every stored SHA-256 matching the METS. **On 7.0.0 the 10 GiB commit failed (`409`, fcrepo#2359)** |
+| G5 | The manual smoke test below passes on 7.1.0 | ✅ 14 Dec (and on 7.0.0, 10 Dec), **except a rename**: the UI's deposit page offers none. The wide group browsed in 713.2 s (7.0.0: 702.5 s; 6.5.1: 755 s; #244). Tombstones were tested on empty containers, because the platform can't delete an Archival Group: without purge, re-creating is a `409` (Tombstone); with purge it succeeds. The runbook's `curl` commands are unchanged |
 | G6 | The RDF extra-triples check (#452, "Do"): a container that other resources refer to lists only its own children | ✅ 8 Dec, on the two pinned images locally, not on dev. Containment is identical with references from inside and outside an Archival Group, no inbound references appear, and 7.0.0 adds only `fedora:hasParent` and `premis3:size` |
-| G7 | **The rollback rehearsal** (below), ending with full e2e green on 6.5.1 again | ✅ Part 1, 9 Dec. ✅ Part 2, 10 Dec: e2e 72 of 72 on 6.5.1 after the rollback. R6 skipped (below). **Open: part 3 (R8), a large group** |
-| G8 | The health check still answers `401`, and the four Fedora alarms are `OK` on 7.0.0 | ✅ 10 Dec: `401` on both target groups, all four alarms `OK` |
+| G7 | **The rollback rehearsal** (below), ending with full e2e green on 6.5.1 again | ✅ Part 1, 9 Dec, and part 2, 10 Dec, on 7.0.0. ✅ **R8, from 7.1.0 with a large group, 14 Dec:** e2e 72 of 72 on 6.5.1, then on 7.1.0 again. R6 skipped (below) |
+| G8 | The health check still answers `401`, and the four Fedora alarms are `OK` on 7.1.0 | ✅ 10 and 14 Dec: `401` on both target groups, all four alarms `OK` |
 
 **The manual smoke test,** in the UI unless it says otherwise:
 - browse the wide Archival Group, and one nested several folders deep;
@@ -538,11 +541,11 @@ Each one is recorded on #452, with the e2e run linked.
 - import a new version that adds, changes, renames and deletes files and a folder;
 - delete an Archival Group, then create one at the same path (tombstones);
 - export an Archival Group to a new deposit;
-- run the `curl` commands in [the wedged Archival Group runbook](./wedged-archival-group.md) against 7.0.0. They read Fedora's JSON directly, and 7.0.0's is shaped differently (#545). Correct the runbook if they need changing.
+- run the `curl` commands in [the wedged Archival Group runbook](./wedged-archival-group.md) against 7.x. They read Fedora's JSON directly, and 7.x's is shaped differently (#545). Correct the runbook if they need changing.
 
 #### The rollback rehearsal, on dev
 
-It answers three questions. Until it has, there is no rollback. It runs in two parts: **part 1** is R1, R2 and R4's first question, with nothing imported on 7.0.0; **part 2** is the whole of it, once #545 and #553 are on dev.
+It answers three questions. Until it has, there is no rollback. **R1 to R7 ran on 7.0.0; R8 repeated the whole rehearsal from 7.1.0.** R1 to R7 ran in two parts: **part 1** is R1, R2 and R4's first question, with nothing imported on 7.0.0; **part 2** is the whole of it, once #545 and #553 are on dev.
 
 **Fedora's database is saved as a copy inside the RDS instance, not as an RDS snapshot.** Fedora's database is one of three on the shared instance `dlip-pres-<env>`, with the Storage API's and the Preservation API's. Restoring an RDS snapshot makes a new instance with all three as they were, so it would also wind back import jobs, deposits and pipeline runs, and every service would have to be pointed at the new instance. An RDS snapshot is still taken, as a safety net only.
 
@@ -555,22 +558,29 @@ It answers three questions. Until it has, there is no rollback. It runs in two p
      - The group created on 7.0.0 is a `404`.
      - The group that gained a version on 7.0.0 is **refused**: the Storage API answers `500`, "Fedora reports a different number of versions from OCFL". Its check of Fedora's versions against the OCFL inventory catches the difference, so nothing serves an out-of-date version. (The UI shows that `500` as "404 Not Found", which is misleading during a rollback, until #561 merges.)
      - **`POST <resource>/fcr:reindex`, as the Fedora admin, on each affected group fixes it,** with `204` in 5.8 s and 7.0 s, including the group 6.5.1 had never seen. So a rollback after imports needs only the affected groups reindexed, not a full rebuild.
-     - **But only small groups reindex on 6.5.1's default settings** (Brian, #452, 10 Dec). 6.5.1 runs `fcr:reindex` in one session that nothing refreshes, and the session expires after 3 minutes (`fcrepo.session.timeout`). On dev a 13-binary group took 6 s, and a 2,797-binary group failed after 5 m 45 s with `400 … cannot be committed because it is in state ROLLING…`: harmless, but not reindexed. The wedged-group runbook (state 3) already says so. A large group needs 6.5.1 started with the timeout raised: R8 tests that.
+     - **But only small groups reindex on 6.5.1's default settings** (Brian, #452, 10 Dec). 6.5.1 runs `fcr:reindex` in one session that nothing refreshes, and the session expires after 3 minutes (`fcrepo.session.timeout`). On dev a 13-binary group took 6 s, and a 2,797-binary group failed after 5 m 45 s with `400 … cannot be committed because it is in state ROLLING…`: harmless, but not reindexed. The wedged-group runbook (state 3) already says so. A large group needs 6.5.1 started with the timeout raised: R8 did that.
    - **Question 3: can 6.5.1 read, and add a version to, an object that 7.0.0 wrote?** ✅ **Yes** (part 2). After the reindex both groups read, earlier versions included; a further version of each was imported on 6.5.1; and `verify_ocfl_object.py --versions all` found every version of both intact (153 and 111 files, no mismatches, nothing missing, no orphans), including a file patched on 7.0.0.
 5. **R5. Full e2e on 6.5.1.** ✅ 72 of 72 (part 2).
 6. **R6. Rolling back without the copy** (an empty Fedora database, rebuilt from OCFL with `fcrepo.rebuild.on.start`): **skipped,** decided by Brian on 10 Dec and confirmed by Tom on #452 the same day. Reindexing only the affected groups covers the case R6 was for, as long as the copy is kept, and a full rebuild needs an ops change first (`fcrepo.rebuild.on.start` isn't wired through terraform) and a long outage. **So a full rebuild from OCFL remains the last resort if the copy is lost, and is untested on our data.**
 7. **R7. Upgrade to 7.0.0 again,** and leave dev there. ✅ **10 Dec,** 13:35 to 13:46 UTC: from ops `main` with `-target=module.fedora` and no `-var`; the plan changed only the image (task definition 32). `fedora_pre7` was copied again first (497 MB). Then G3, G5 and G8 passed; G4 is to do.
-8. **R8. Part 3, a large group** *(proposed by Brian, for Brian and Tom to decide)*. After G4 has written the 2,796-file group on 7.0.0: roll back, start 6.5.1 with `fcrepo.session.timeout` raised (`FC_fcrepo_session_timeout`, in milliseconds; dev has no ops variable for it yet, so add one first), `fcr:reindex` that group and time it, read it through the Storage API, and check whether ocfl-java's cached inventory (`ocfl_object_details`) for it needs clearing, as the runbook's state 3 does. Put the timeout back, then upgrade again. **Until R8 has passed, rolling back after a large import is untested,** and production's groups are often this large.
+8. **R8. The whole rehearsal again, from 7.1.0, with a large group.** ✅ **14 Dec** (#452). Dev ran 7.1.0 from 10 Dec, with G4's 2,797-file group written on it, then:
+   - rolled back to `fedora_pre7` (the 6.5.1 copy from 10 Dec, 13:35), with 6.5.1 started with the session timeout at 1 hour (`-var fedora_session_timeout_ms=3600000`, uol-dlip/preservation-ops#98). It started in 8.3 s with no migrations. Before reindexing, a group created on 7.x was `404`, and one that gained a version on 7.x was refused, as in part 2;
+   - found 45 resources to reindex: 44 Archival Groups from `import_jobs`, and 1 top-level folder created outside an import, from the `containment` table **of the renamed 7.1.0 database** (after the rename, `fedora` is the 6.5.1 copy, which doesn't know it);
+   - reindexed all 45. **Time depends on versions as well as files:** small groups took 0.4 to 12.8 s; a group of 6 files with 703 versions took 340 s; the 2,797-file group took about 18 to 30 minutes, and succeeded only because of the raised timeout. File size doesn't matter (the 10 GiB group: 1.6 s);
+   - **the client's connection dropped after 27 minutes** of silence on the long reindex (curl gave up after 1,645 s), but Fedora finished: the transaction answered `410` ("already been committed") and the group read;
+   - on 6.5.1: everything read at the right version; a new version written on top of 7.1.0's checked clean in OCFL; e2e 72 of 72;
+   - then straight back up to 7.1.0, with a new copy (`fedora_pre71`) first: Flyway kept rows 1 to 5 and added 6 and 7, so 6.5.1 → 7.1.0 needs no stop at 7.0.0. e2e 72 of 72.
+
+   Whether ocfl-java's cached inventory (`ocfl_object_details`) needs clearing after a reindex, as the runbook's state 3 does: nothing on dev needed it.
 
 **Not yet known, and worth checking before production depends on the rollback:**
-- **Whether a large group can be reindexed in a rollback, and how long it takes.** On the default 3-minute session it can't (R4, question 2). R8 tests the fix.
-- **What `fcr:reindex` does with a group deleted on 7.0.0** (a tombstone). This needs another short rollback on dev. Until it is known, deletes are frozen after an upgrade (below).
+- **What a rollback does with a group that existed before the upgrade and was deleted on 7.x** (a tombstone, or a purge). The folders deleted on dev during the rehearsals were all created after the copy, so the rollback simply didn't know them; this case needs another short rollback. Until it is known, deletes are frozen after an upgrade (below).
 
 **From the answers:**
 - **The rollback procedure** is written in below (Rollback).
-- **Imports aren't frozen after an upgrade** *(proposed)*. Each one is listed in the Storage API's `import_jobs`, which a rollback doesn't touch, and its group is recovered by a reindex: seconds for a small group, minutes for a large one with the session timeout raised (R8, untested until it runs).
+- **Imports aren't frozen after an upgrade** *(proposed)*. Each one is listed in the Storage API's `import_jobs`, which a rollback doesn't touch, and its group is recovered by a reindex, with the session timeout raised: seconds for a small group, minutes for one with hundreds of versions, and 20 to 30 minutes for one of 2,800 files (R8).
 - **What isn't an import job is frozen until the environment's "decide to stay"** *(proposed)*: deleting an Archival Group, and creating a container outside an import job, through the API or the UI. They aren't in `import_jobs`, so a rollback wouldn't find them without searching the Storage API's logs, and what a reindex does with a tombstone isn't known. The freeze on deletes can end early if the tombstone check above passes.
-- **The point of no return is dropping `fedora_pre7`** *(proposed)*. Until then the rollback below is available, at a cost that grows with each group written since the upgrade. After it, a problem is fixed forward, or the repository is rebuilt from OCFL (untested). `fedora_pre7` is dropped under #547, after production has run 7.0.0 for four weeks.
+- **The point of no return is dropping `fedora_pre7`** *(proposed)*. Until then the rollback below is available, at a cost that grows with each group written since the upgrade. After it, a problem is fixed forward, or the repository is rebuilt from OCFL (untested). `fedora_pre7` is dropped under #547, after production has run 7.1.0 for four weeks.
 
 #### The upgrade (per environment)
 
@@ -599,15 +609,15 @@ It answers three questions. Until it has, there is no rollback. It runs in two p
      ```
    - record, from both databases, the rows of `flyway_schema_history` (5 on dev) and the counts of `containment` and `simple_search`. They should match.
 4. **Note for the record:** Fedora's current task definition revision, the copy's name and the snapshot's identifier. The revision can't be reused (see Rollback).
-5. **Merge this environment's ops pin PR** (dev's is preservation-ops#96: the `fedora_image` default in `infrastructure/<env>/services/variables.tf`), then from a `main` checkout, in `infrastructure/<env>/services`: `terraform plan -target=module.fedora -out=fedora7.tfplan`, with **no** `-var fedora_image`. *(The rehearsals passed the image with `-var fedora_image=…` instead, before the pin was merged.)* Don't merge the pin PR long before the window: until the upgrade, any plan from `main` would move Fedora.
-   - **Expect:** the task definition replaced ("1 to add, 1 to destroy"), with **only Fedora's image** changed.
-   - **Stop if** the bootstrap image, `CATALINA_OPTS` or any `FC_*` property changes.
-6. `terraform apply fedora7.tfplan`, and scale Fedora up. **Fedora starts, and migrates its database.** On dev 7.0.0 started in 7.5 s, and was healthy in both target groups about 2½ minutes after the service started.
+5. **Merge this environment's ops pin PR** (dev's were preservation-ops#96, then #97: the `fedora_image` default and the acquisition property in `infrastructure/<env>/services/variables.tf`), then from a `main` checkout, in `infrastructure/<env>/services`: `terraform plan -target=module.fedora -out=fedora7.tfplan`, with **no** `-var fedora_image`. *(The rehearsals passed the image with `-var fedora_image=…` instead, before the pin was merged.)* Don't merge the pin PR long before the window: until the upgrade, any plan from `main` would move Fedora.
+   - **Expect:** the task definition replaced ("1 to add, 1 to destroy"), with **only Fedora's image and the acquisition property** changed.
+   - **Stop if** the bootstrap image, `CATALINA_OPTS` or any other `FC_*` property changes.
+6. `terraform apply fedora7.tfplan`, and scale Fedora up. **Fedora starts, and migrates its database.** On dev 7.1.0 started in 7.4 to 7.9 s (7.0.0: 7.5 s), and was healthy in both target groups about 2½ minutes after the service started.
 7. **Check, before starting anything else:**
-   - Fedora's log shows Flyway rerunning `R__Create_search.sql` only, with `DefaultSqlScriptExecutor` warnings that say `relation "…" already exists, skipping`, then `Server startup in [~7500] milliseconds`, and no errors;
-   - `flyway_schema_history` has **one more row** than in step 3 ("Create search", with a new checksum), and the `containment` and `simple_search` counts are unchanged;
+   - Fedora's log shows Flyway rerunning `R__Create_containment.sql` and `R__Create_search.sql`, with `DefaultSqlScriptExecutor` warnings that say `relation "…" already exists, skipping`, then `Server startup in [~7500] milliseconds`, and no errors;
+   - `flyway_schema_history` has **two more rows** than in step 3 ("Create containment" and "Create search", with new checksums), and the `containment` and `simple_search` counts are unchanged;
    - the health check answers `401`, and Fedora is healthy in **both** target groups (E);
-   - the bootstrap log still has `wrote property "fcrepo.ocfl.s3.timeout.connection.seconds"`.
+   - the bootstrap log still has `wrote property "fcrepo.ocfl.s3.timeout.connection.seconds"`, and now `wrote property "fcrepo.ocfl.s3.timeout.acquisition.seconds"`.
 8. **Scale the Storage API up,** and check it can browse an existing Archival Group and show its versions. **Then scale the importer up,** and run a small import. Then, on test, the full e2e suite and the manual smoke test. On production, the smoke test's read-only steps and one real import, watched.
 9. **Decide to stay,** or roll back, by the point of no return.
 
@@ -615,48 +625,52 @@ It answers three questions. Until it has, there is no rollback. It runs in two p
 
 #### Rollback
 
-**Proved on dev in both parts of the rehearsal.** It needs `fedora_pre7`: what was written on 7.0.0 is recoverable until that is dropped.
+**Proved on dev three times** (9 and 10 Dec from 7.0.0, and 14 Dec from 7.1.0 with a 2,797-file group). It needs `fedora_pre7`: what was written on 7.x is recoverable until that is dropped. **Test and production need ops#98's `fedora_session_timeout_ms` variable before their upgrade:** without it, no large group can be reindexed.
 
 1. **Check no job is mid-commit** (the query in upgrade step 2), then **scale the importer, the Storage API and Fedora to zero.**
 2. As the master user, connected to the `postgres` database: check nothing is connected (the query in step 3 above), then swap the names:
    ```sql
-   ALTER DATABASE fedora RENAME TO fedora_7rehearsal;
+   ALTER DATABASE fedora RENAME TO fedora_7x;  -- dev used fedora_71; step 6 reads it
    ALTER DATABASE fedora_pre7 RENAME TO fedora;
    ```
-3. **Apply 6.5.1 again:** `terraform plan -target=module.fedora -out=fedora651.tfplan -var fedora_image=<the 6.5.1 pin, from the comment beside the default>`, then `terraform apply fedora651.tfplan`. Then revert the environment's pin PR, so a later plan from `main` doesn't move it back to 7.0.0. **Fedora's previous task definition can't be put back:** the 7.0.0 apply deregistered it, and ECS won't start tasks from a deregistered revision. This registers a new revision (on dev: 27 was 6.5.1, 28 was 7.0.0, and 29 is 6.5.1 again).
+3. **Apply 6.5.1 again, with the session timeout raised:** `terraform plan -target=module.fedora -out=fedora651.tfplan -var fedora_image=<the 6.5.1 pin, from the comment beside the default> -var fedora_session_timeout_ms=3600000`, then `terraform apply fedora651.tfplan`. Then revert the environment's pin PR, so a later plan from `main` doesn't move it back to 7.1.0. **Fedora's previous task definition can't be put back:** the 7.0.0 apply deregistered it, and ECS won't start tasks from a deregistered revision. This registers a new revision (on dev: 27 was 6.5.1, 28 was 7.0.0, and 29 is 6.5.1 again).
 4. **Check:** 6.5.1 starts with no Flyway migration and no errors (11.3 s on dev); `flyway_schema_history` and the two counts are as recorded before the upgrade; the health check answers `401` in both target groups; the bootstrap log has the S3 timeout line.
 5. **Scale the Storage API up. Keep the importer at zero.**
-6. **List what was written on 7.0.0:** every Archival Group with an import job since the upgrade, from the Storage API's database (which the rollback didn't touch):
-   ```sql
-   select distinct archival_group from import_jobs where received >= '<the upgrade time, UTC>';
-   ```
-   Add anything changed outside an import job in that time (the freeze above should mean there is none).
-7. **Reindex each,** as the Fedora admin: `POST <Fedora base>/<path>/fcr:reindex`, expecting `204` (5 to 7 s each on dev, for small groups). **A large group fails** with `400 … in state ROLLING…` after 3 minutes unless 6.5.1 was started in step 3 with `fcrepo.session.timeout` raised; R8 will settle how. So check step 6's list before step 3. From Git Bash on Windows, set `MSYS_NO_PATHCONV=1` so the secret's name isn't turned into a Windows path. Then **read each through the Storage API:** a `404`, or a `500` saying Fedora reports a different number of versions from OCFL, means one was missed.
-8. **Scale the importer up.** Run the full e2e suite.
+6. **List what was written on 7.x,** from two places:
+   - every Archival Group with an import job since the copy, from the Storage API's database (which the rollback didn't touch):
+     ```sql
+     select distinct archival_group from import_jobs where received >= '<the copy's time, UTC>';
+     ```
+   - top-level resources created outside an import job since the copy (folders made through the API or the UI), from the `containment` table of **the renamed 7.x database** (`fedora_7x`), not `fedora`: after the rename, `fedora` is the 6.5.1 copy and doesn't know them. On dev on 14 Dec this found 44 groups and 1 folder.
 
-**Kept afterwards, until #547:** the database as 7.0.0 left it (`fedora_7rehearsal`, or whatever it is named in that environment) for as long as it's useful for diagnosis, and the RDS snapshot.
+   **Plan the time from the list:** note the widest groups and the ones with the most versions, which are the slow ones (R8).
+7. **Reindex each,** as the Fedora admin: `POST <Fedora base>/<path>/fcr:reindex`, expecting `204`. On dev: under 13 s for small groups, 340 s for one with 703 versions, 18 to 30 minutes for 2,797 files. Without step 3's raised timeout, anything over 3 minutes fails with `400 … in state ROLLING…`. **Keep long calls' connections alive** (`curl --keepalive-time 60`, or run them from inside AWS): on dev a connection dropped after 27 minutes. If one drops, don't trust the HTTP status: check the transaction (`GET …/fcr:tx/<id>` answers `410` once committed) and `HEAD` the group. From Git Bash on Windows, set `MSYS_NO_PATHCONV=1` so the secret's name isn't turned into a Windows path. Then **read each through the Storage API:** a `404`, or a `500` saying Fedora reports a different number of versions from OCFL, means one was missed.
+8. **Put the session timeout back,** if staying on 6.5.1: apply again without `-var fedora_session_timeout_ms` (still with the 6.5.1 image). This restarts Fedora, so the importer stays at zero.
+9. **Scale the importer up.** Run the full e2e suite.
+
+**Kept afterwards, until #547:** the database as 7.x left it (`fedora_7x`, or whatever it is named in that environment) for as long as it's useful for diagnosis, and the RDS snapshot.
 
 #### Gates, across environments
 
 | Before | What must be true |
 |---|---|
-| **Dev moves to 7.0.0** | ✅ Met 10 Dec: #545 and #553 are merged, and G1 and G2 are recorded with both deployed. Both parts of the rehearsal are done. R7 is next |
-| **Test** | G3, G4, G5 and G8 are recorded on #452. The *(proposed)* decisions are agreed by Brian, Frank and Tom. R8 has passed: the wide group reindexed in a rollback, and timed. Test runs a release that includes #545 and #553, on 6.5.1, and has for a week |
-| **Production** | The tombstone check is done, or deletes stay frozen until production's point of no return. Test has run 7.0.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545 and #553, on 6.5.1, and has for a week. The window, and who decides to stay or roll back, are agreed with Leeds |
+| **Dev moves to 7.x** | ✅ Met 10 Dec: #545 and #553 are merged, and G1 and G2 are recorded with both deployed. Both parts of the rehearsal are done. Dev moved to 7.0.0 at 13:46, and to 7.1.0 at 16:14 |
+| **Test** | ✅ G3, G4, G5 and G8 on 7.1.0, and R8, are recorded on #452. The *(proposed)* decisions are agreed by Brian, Frank and Tom. Test has ops#98's session-timeout variable and the acquisition property. Test runs a release that includes #545 and #553, on 6.5.1, and has for a week |
+| **Production** | The tombstone check is done, or deletes stay frozen until production's point of no return. Test has run 7.1.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545 and #553, on 6.5.1, and has for a week, and has ops#98's variable. The window, and who decides to stay or roll back, are agreed with Leeds |
 
-#### When 7.0.0 is established
+#### When 7.1.0 is established
 
 Everything in F that exists only so we can go back to 6.5.1 is removed afterwards, and not before. That work is digital-preservation#547. It starts when all of these are recorded on #452:
 
-- production has run 7.0.0 for **four weeks**, with e2e green on test and no rollback under discussion (dropping `fedora_pre7` is the point of no return, above);
+- production has run 7.1.0 for **four weeks**, with e2e green on test and no rollback under discussion (dropping `fedora_pre7` is the point of no return, above);
 - Brian, Frank and Tom agree 6.5.1 is finished with.
 
 Then, and only then:
 - **code:** the 6.5.1 contract suites and their container fixture go. **`JsonLdX.ParseFedoraJsonLd` stays,** with its 6.5.1-shaped unit tests: the same RDF can be compacted differently by any later Fedora release, so the client keeps reading every shape it has seen;
-- **ops:** the pre-upgrade database copies (`fedora_pre7`, and any `fedora_7rehearsal`) and RDS snapshots are deleted, in every environment;
+- **ops:** the pre-upgrade database copies (`fedora_pre7`, `fedora_pre71`, and any `fedora_7x` or `fedora_71`) and RDS snapshots are deleted, in every environment;
 - **docs:** this rollout plan is replaced by a short record of what was done, and ADR 001 records D5 as carried out.
 
-Turning on `fcrepo.metrics.enabled` is separate from all of this: any time after the upgrade has settled, as its own change.
+Turning on `fcrepo.metrics.enabled` (uol-dlip/preservation-ops#99 on dev) is separate from all of this: any time after the upgrade has settled, as its own change.
 
 ### Restarts and running imports
 
@@ -680,9 +694,9 @@ Turning on `fcrepo.metrics.enabled` is separate from all of this: any time after
 | E's base step and the database scan, per environment | *(to agree)* |
 | Record each environment's result on #440 | Whoever applied it |
 | F: the gates and the rollback rehearsal on dev, and filling in section F | *(to agree)* |
-| F: decide to stay on 7.0.0 or roll back, in each window | *(to agree, with Leeds for production)* |
+| F: decide to stay on 7.1.0 or roll back, in each window | *(to agree, with Leeds for production)* |
 | Record each gate and each environment's result on #452 | Whoever ran it |
-| Record that 7.0.0 is established, then the tidy-up | Brian, Frank and Tom agree; *(to agree who does it)* |
+| Record that 7.1.0 is established, then the tidy-up | Brian, Frank and Tom agree; *(to agree who does it)* |
 
 ## Running locally
 
