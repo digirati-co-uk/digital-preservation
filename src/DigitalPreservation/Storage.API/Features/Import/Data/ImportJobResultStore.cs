@@ -572,7 +572,7 @@ public class ImportJobResultStore(
         catch (Exception e)
         {
             logger.LogError(e, "Could not admit import job {JobIdentifier}: {Message}", jobIdentifier, e.Message);
-            return Result.Fail<StagingAdmissionResult>(ErrorCodes.UnknownError, e.Message);
+            return Result.FailNotNull<StagingAdmissionResult>(ErrorCodes.UnknownError, e.Message);
         }
     }
 
@@ -593,8 +593,8 @@ public class ImportJobResultStore(
         }
         catch (Exception e)
         {
-            logger.LogError(e, e.Message);
-            return Result.Fail<List<string>>(ErrorCodes.UnknownError, e.Message);
+            logger.LogError(e, "Could not take stale staging waits: {Message}", e.Message);
+            return Result.FailNotNull<List<string>>(ErrorCodes.UnknownError, e.Message);
         }
     }
 

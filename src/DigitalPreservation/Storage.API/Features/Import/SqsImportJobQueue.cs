@@ -105,8 +105,11 @@ public class SqsImportJobQueue(
             MessageBody = body,
             DelaySeconds = delaySeconds
         }, cancellationToken);
-        logger.LogInformation("Re-queued import job {JobIdentifier} to be tried again in {DelaySeconds}s",
-            jobIdentifier, delaySeconds);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Re-queued import job {JobIdentifier} to be tried again in {DelaySeconds}s",
+                jobIdentifier, delaySeconds);
+        }
     }
 
     private string GetJobId(Message message)

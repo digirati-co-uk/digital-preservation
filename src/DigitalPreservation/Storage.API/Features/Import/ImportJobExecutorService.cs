@@ -18,7 +18,10 @@ public class ImportJobExecutorService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var workers = Math.Max(1, importJobOptions.Value.MaxConcurrentJobs);
-        logger.LogInformation("Starting {Service} with {Workers} worker(s)", nameof(ImportJobExecutorService), workers);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Starting {Service} with {Workers} worker(s)", nameof(ImportJobExecutorService), workers);
+        }
         await Task.WhenAll(Enumerable.Range(1, workers).Select(worker => RunWorker(worker, stoppingToken)));
     }
 

@@ -153,17 +153,23 @@ public class ImportJobRunner(
         switch (admission.Value!.Outcome)
         {
             case StagingAdmission.Admitted:
-                logger.LogInformation(
-                    "Import job {JobIdentifier} admitted: reserved {Estimate} of Fedora staging ({ReservedByOthers} already reserved by other jobs)",
-                    jobIdentifier, StringUtils.FormatFileSize(estimate), StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes));
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Import job {JobIdentifier} admitted: reserved {Estimate} of Fedora staging ({ReservedByOthers} already reserved by other jobs)",
+                        jobIdentifier, StringUtils.FormatFileSize(estimate), StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes));
+                }
                 return true;
 
             case StagingAdmission.WaitForStaging:
-                logger.LogInformation(
-                    "Import job {JobIdentifier} waits for Fedora staging: needs {Estimate}, {ReservedByOthers} of {Budget} reserved{Older}",
-                    jobIdentifier, StringUtils.FormatFileSize(estimate),
-                    StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes), StringUtils.FormatFileSize(budget ?? 0),
-                    admission.Value.OlderJobWaiting ? ", and an older job is waiting first" : "");
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Import job {JobIdentifier} waits for Fedora staging: needs {Estimate}, {ReservedByOthers} of {Budget} reserved{Older}",
+                        jobIdentifier, StringUtils.FormatFileSize(estimate),
+                        StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes), StringUtils.FormatFileSize(budget ?? 0),
+                        admission.Value.OlderJobWaiting ? ", and an older job is waiting first" : "");
+                }
                 await RequeueForStaging(jobIdentifier, cancellationToken);
                 return false;
 
