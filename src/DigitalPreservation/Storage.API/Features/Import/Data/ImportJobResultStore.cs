@@ -541,9 +541,12 @@ public class ImportJobResultStore(
 
                 if (olderJobWaiting || reservedByOthers + estimateBytes > stagingBudgetBytes.Value)
                 {
+                    // The time of this refusal, not the first: the sweep for lost re-sends then only
+                    // finds a job that no delivery has tried for twice the delay. First come, first
+                    // served orders by Received, so it doesn't need the first refusal's time.
                     await dbContext.Database.ExecuteSqlInterpolatedAsync($"""
                         UPDATE import_jobs
-                        SET staging_waiting_since = coalesce(staging_waiting_since, now())
+                        SET staging_waiting_since = now()
                         WHERE id = {jobIdentifier} AND active
                         """, cancellationToken);
                     await transaction.CommitAsync(cancellationToken);

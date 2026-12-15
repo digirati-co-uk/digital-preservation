@@ -52,9 +52,9 @@ public class ImportJob
     public DateTime? StagingReservedAt { get; set; }
 
     /// <summary>
-    /// Set while the job is waiting for staging capacity, by the database's clock: since its first
-    /// refusal, until it's admitted. The reap sweep re-queues a job that has waited much longer than
-    /// the retry delay (its re-sent message may have been lost).
+    /// Set while the job is waiting for staging capacity, by the database's clock: when it was last
+    /// refused, until it's admitted. The reap sweep re-queues a job not tried for much longer than the
+    /// retry delay (its re-sent message may have been lost).
     /// </summary>
     public DateTime? StagingWaitingSince { get; set; }
 }

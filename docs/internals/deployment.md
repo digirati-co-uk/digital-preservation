@@ -204,6 +204,10 @@ Startup fails fast if `HeartbeatIntervalSeconds` is configured at or above `Hear
 
 An importer runs up to `ImportJobs:MaxConcurrentJobs` jobs at once (default **1**, the behaviour before #446), one per worker loop. They are always for different Archival Groups, because a group has at most one active job (#460, above). Above 1, startup requires `ImportJobs:StagingBudgetBytes`: concurrent jobs are what can fill Fedora's staging disk.
 
+**Only set `MaxConcurrentJobs` above 1 in an environment that runs Fedora 7.1.0.**
+- **Why:** concurrent commits that add resources under the same parent container could deadlock in Fedora's `containment` table. fcrepo#2383 fixes that, and the fix is only in `fcrepo-7.1.0`. 6.5.1 has the same unordered updates and is untested with concurrent commits.
+- **After a rollback to 6.5.1,** set the importer back to one job before it starts (section F, step 9).
+
 **Admission.** Before a job opens its Fedora transaction, `ImportJobRunner` asks `ImportJobResultStore.TryAdmit` for room. Fedora holds every byte of an import on its own disk until the commit: measured on dev, the content's size plus about 0.1%, freed partway through the commit, once the content is in S3.
 - **The estimate** is the sum of the sizes of the binaries the job adds or replaces, plus `ImportJobs:StagingAllowancePerResourceBytes` (default 64 KiB) for each resource it touches.
 - **The budget** is `ImportJobs:StagingBudgetBytes`: a configured number, not a reading of free space, so that several importers deciding at once agree. Set it from the size of Fedora's staging volume, below the staging-disk alarm: 75% of the filesystem is suggested (about 790 GB on a 1,000 GiB volume). Unset (the default), every job is admitted without counting.
@@ -216,7 +220,8 @@ An importer runs up to `ImportJobs:MaxConcurrentJobs` jobs at once (default **1*
   - `staging_waiting_since` is stamped on its row.
   - The importer sends it back to its own SQS queue with a delay of `ImportJobs:StagingWaitDelaySeconds` (default 300; at most 900, SQS's limit). The importer's role needs `sqs:SendMessage` on its queue for this.
   - It has no heartbeat, so it isn't reaped.
-  - If the importer died before re-sending it, `ImportJobReapService` queues it again once it has waited twice the delay.
+  - Each refusal re-stamps `staging_waiting_since`. If the importer died before re-sending it, nothing tries the job again, so `ImportJobReapService` queues it again once it hasn't been tried for twice the delay.
+  - **One gap is left:** if `TryAdmit` fails on a database error and the re-send then fails too, the row has no `staging_waiting_since`, so the sweep can't find it. It stays active with no heartbeat, like any lost message (below). Cancel it with `POST /import/{jobId}/cancel`.
 
 **Release.** A reservation counts only while its job is active, so every way a job ends releases it, with no separate step: completion or failure, a reap, a commit reconciled or a job cancelled. The reap is safe because its 10-minute window is longer than Fedora's own cleanup of an abandoned transaction's staging (twice `fcrepo.session.timeout`, 6 minutes by default). **Don't run imports while Fedora's session timeout is raised** for a rollback reindex (#452).
 

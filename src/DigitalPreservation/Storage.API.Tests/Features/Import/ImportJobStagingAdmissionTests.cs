@@ -240,6 +240,28 @@ public class ImportJobStagingAdmissionTests(DatabaseFixture fixture)
         takenAgain.Value.Should().BeEmpty("it was marked as just checked");
         (await Row(stale)).LastHeartbeat.Should().BeNull();
     }
+
+    [Fact]
+    public async Task A_Job_Still_Being_Retried_Is_Not_Taken_However_Long_It_Has_Waited()
+    {
+        // Its own re-sends are still arriving, so it hasn't lost its message: the sweep must leave it,
+        // or a long wait gathers a new message chain every sweep (#569 review).
+        await EndOtherStagingJobs();
+        var running = await QueuedJob();
+        await Admit(running, 900, 1_000);
+        var waiting = await QueuedJob();
+        await Admit(waiting, 500, 1_000);
+        await using (var dbContext = fixture.CreateNewStorageContext())
+        {
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE import_jobs SET staging_waiting_since = now() - interval '20 minutes' WHERE id = {waiting}", Ct);
+        }
+
+        (await Admit(waiting, 500, 1_000)).Outcome.Should().Be(StagingAdmission.WaitForStaging, "a re-send arrives and is refused again");
+
+        await using var context = fixture.CreateNewStorageContext();
+        (await CreateStore(context).TakeStaleStagingWaits(TimeSpan.FromMinutes(10), Ct)).Value.Should().BeEmpty();
+    }
 }
 
 public class StagingEstimateTests
