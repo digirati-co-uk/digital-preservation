@@ -497,7 +497,7 @@ Nothing else changes for anyone else: Fedora stays on `mx-private` until #440's 
 
 What changes, per environment:
 - **Fedora's image:** `6.5.1-tomcat9@sha256:7f82…` becomes `fcrepo/fcrepo:7.1.0-tomcat10@sha256:fcf0ed1380b9f45975c15faea6cd405871ebe6501366db6b87032f4d2ebdbadd` (ops PRs, one per environment: dev is uol-dlip/preservation-ops#96 then #97, merged 10 Dec; test and production *(to come)*).
-- **One property is added:** `FC_fcrepo_ocfl_s3_timeout_acquisition_seconds = 300`. From 7.1.0 (fcrepo#2314 and #2327), #442's wait for one of Fedora's S3 connections is the acquisition property, and the connection property is only the TCP connect timeout. Dev keeps both at 300; whether the connect timeout should go back to its default is open on #452. **Otherwise nothing in the task definition changes:**
+- **One property is added:** `FC_fcrepo_ocfl_s3_timeout_acquisition_seconds = 300`. From 7.1.0 (fcrepo#2314 and #2327), #442's wait for one of Fedora's S3 connections is the acquisition property, and the connection property is only the TCP connect timeout. Dev keeps both at 300. **Leave the connection property at 300 while a rollback is possible:** 6.5.1 takes its wait for an S3 connection from that property, so lowering it to the default (60) would bring #442's failure back with a rollback. A 5-minute connect timeout does no harm on 7.1.0. It goes with the rest of the rollback provision (below). **Otherwise nothing in the task definition changes:**
   - both images start the same way (`catalina.sh run`, no entrypoint, the same environment variable names), on JDK 21 and Tomcat 10 in place of JDK 11 and Tomcat 9;
   - our `CATALINA_OPTS` sets only `fcrepo.home`, `fcrepo.log` and `fcrepo.log.kernel`, which 7.1.0 has;
   - all 15 `fcrepo.*` properties that ops sets through `FC_*` exist in 7.1.0, including #442's S3 timeout.
@@ -668,6 +668,7 @@ Everything in F that exists only so we can go back to 6.5.1 is removed afterward
 Then, and only then:
 - **code:** the 6.5.1 contract suites and their container fixture go. **`JsonLdX.ParseFedoraJsonLd` stays,** with its 6.5.1-shaped unit tests: the same RDF can be compacted differently by any later Fedora release, so the client keeps reading every shape it has seen;
 - **ops:** the pre-upgrade database copies (`fedora_pre7`, `fedora_pre71`, and any `fedora_7x` or `fedora_71`) and RDS snapshots are deleted, in every environment;
+- **ops:** `FC_fcrepo_ocfl_s3_timeout_connection_seconds` is removed, so the TCP connect timeout goes back to Fedora's default; `FC_fcrepo_ocfl_s3_timeout_acquisition_seconds` stays;
 - **docs:** this rollout plan is replaced by a short record of what was done, and ADR 001 records D5 as carried out.
 
 Turning on `fcrepo.metrics.enabled` (uol-dlip/preservation-ops#99 on dev) is separate from all of this: any time after the upgrade has settled, as its own change.
