@@ -646,7 +646,7 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
    **Plan the time from the list:** note the widest groups and the ones with the most versions, which are the slow ones (R8).
 7. **Reindex each,** as the Fedora admin: `POST <Fedora base>/<path>/fcr:reindex`, expecting `204`. On dev: under 13 s for small groups, 340 s for one with 703 versions, 18 to 30 minutes for 2,797 files. Without step 3's raised timeout, anything over 3 minutes fails with `400 … in state ROLLING…`. **Keep long calls' connections alive** (`curl --keepalive-time 60`, or run them from inside AWS): on dev a connection dropped after 27 minutes. If one drops, don't trust the HTTP status: check the transaction (`GET …/fcr:tx/<id>` answers `410` once committed) and `HEAD` the group. From Git Bash on Windows, set `MSYS_NO_PATHCONV=1` so the secret's name isn't turned into a Windows path. Then **read each through the Storage API:** a `404`, or a `500` saying Fedora reports a different number of versions from OCFL, means one was missed.
 8. **Put the session timeout back,** if staying on 6.5.1: apply again without `-var fedora_session_timeout_ms` (still with the 6.5.1 image). This restarts Fedora, so the importer stays at zero.
-9. **Scale the importer up.** Run the full e2e suite.
+9. **Scale the importer up, running one job at a time.** If the environment runs concurrent imports (`ImportJobs__MaxConcurrentJobs` above 1, #446), set it back to 1 first: the fix for deadlocks between concurrent commits under the same parent container (fcrepo#2383) is in 7.1.0, not 6.5.1. Then run the full e2e suite.
 
 **Kept afterwards, until #547:** the database as 7.x left it (`fedora_7x`, or whatever it is named in that environment) for as long as it's useful for diagnosis, and the RDS snapshot.
 
@@ -656,7 +656,7 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
 |---|---|
 | **Dev moves to 7.x** | ✅ Met 10 Dec: #545 and #553 are merged, and G1 and G2 are recorded with both deployed. Both parts of the rehearsal are done. Dev moved to 7.0.0 at 13:46, and to 7.1.0 at 16:14 |
 | **Test** | ✅ G3, G4, G5 and G8 on 7.1.0, and R8, are recorded on #452. The *(proposed)* decisions are agreed by Brian, Frank and Tom. Test has ops#98's session-timeout variable and the acquisition property. Test runs a release that includes #545 and #553, on 6.5.1, and has for a week |
-| **Production** | The tombstone check is done, or deletes stay frozen until production's point of no return. Test has run 7.1.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545 and #553, on 6.5.1, and has for a week, and has ops#98's variable. The window, and who decides to stay or roll back, are agreed with Leeds |
+| **Production** | The tombstone check is done, or deletes stay frozen until production's point of no return. Test has run 7.1.0 for **two weeks**, including at least one AWS task retirement or forced restart, with e2e green and no alarms besides the expected ones. Production runs a release that includes #545 and #553, on 6.5.1, and has for a week, and has ops#98's variable. Concurrent imports (#446) are turned on only after the upgrade, never on 6.5.1. The window, and who decides to stay or roll back, are agreed with Leeds |
 
 #### When 7.1.0 is established
 
