@@ -7,7 +7,7 @@ namespace Storage.API.Tests.Fedora;
 /// <summary>
 /// #452: Fedora 7.0.0's compacted JSON-LD uses prefixes only, where 6.5.1 defined a term for each
 /// property. ParseFedoraJsonLd reads both, and any other compaction of the same RDF, as 6.5.1's. The
-/// 6.5.1 and 7.0.0 samples are trimmed from what each version returned for the same resources
+/// 6.5.1, 7.0.0 and 7.1.0 samples are trimmed from what each version returned for the same resources
 /// (ldp+json, compacted profile). They stay after 6.5.1 is retired (#547).
 /// </summary>
 public class JsonLdXTests
@@ -422,7 +422,9 @@ public class JsonLdXTests
     public static TheoryData<string> Samples700 => new()
     {
         "fedora-7.0.0-binary.json", "fedora-7.0.0-archival-group.json", "fedora-7.0.0-container-with-binary.json",
-        "fedora-7.0.0-container-no-children.json", "fedora-7.0.0-versions.json", "fedora-7.0.0-repository-root.json"
+        "fedora-7.0.0-container-no-children.json", "fedora-7.0.0-versions.json", "fedora-7.0.0-repository-root.json",
+        "fedora-7.1.0-binary.json", "fedora-7.1.0-archival-group.json", "fedora-7.1.0-container-with-binary.json",
+        "fedora-7.1.0-container-no-children.json", "fedora-7.1.0-versions.json", "fedora-7.1.0-repository-root.json"
     };
 
     [Theory]
@@ -440,7 +442,7 @@ public class JsonLdXTests
 
     [Theory]
     [MemberData(nameof(Samples700))]
-    public void A_Recorded_7_0_0_Response_Is_Rebuilt_And_Recognised(string sample)
+    public void A_Recorded_7_x_Response_Is_Rebuilt_And_Recognised(string sample)
     {
         var json = Sample(sample);
 
@@ -449,11 +451,13 @@ public class JsonLdXTests
         parse.Should().NotThrow();
     }
 
-    [Fact]
-    public void A_Recorded_Binary_Reads_The_Same_From_Both_Versions()
+    [Theory]
+    [InlineData("fedora-7.0.0-binary.json")]
+    [InlineData("fedora-7.1.0-binary.json")]
+    public void A_Recorded_Binary_Reads_The_Same_As_From_6_5_1(string sample7)
     {
         var from651 = Read<BinaryMetadataResponse>(Sample("fedora-6.5.1-binary.json"));
-        var from700 = Read<BinaryMetadataResponse>(Sample("fedora-7.0.0-binary.json"));
+        var from700 = Read<BinaryMetadataResponse>(Sample(sample7));
 
         from700.Digest.Should().Be(from651.Digest).And.Be("urn:sha-256:08e548c038b1608847f6285d147959da2c6632aca2cda9fd1166ec8f32b460e7");
         from700.Size.Should().Be(from651.Size);
@@ -462,8 +466,10 @@ public class JsonLdXTests
         from700.Type.Should().Contain("fedora:Binary");
     }
 
-    [Fact]
-    public void A_Recorded_Container_Lists_The_Same_Children_From_Both_Versions()
+    [Theory]
+    [InlineData("fedora-7.0.0-container-with-binary.json")]
+    [InlineData("fedora-7.1.0-container-with-binary.json")]
+    public void A_Recorded_Container_Lists_The_Same_Children_As_From_6_5_1(string sample7)
     {
         static string[] Children(string sample)
         {
@@ -475,7 +481,7 @@ public class JsonLdXTests
                 .Order().ToArray();
         }
 
-        Children("fedora-7.0.0-container-with-binary.json").Should()
+        Children(sample7).Should()
             .Equal(Children("fedora-6.5.1-container-with-binary.json"))
             .And.Equal("http://fedora.test/fcrepo/rest/ag/objects/empty", "http://fedora.test/fcrepo/rest/ag/objects/page.txt");
     }
