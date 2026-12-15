@@ -20,7 +20,8 @@ public class ImportJobRunner(
     IMediator mediator,
     IImportJobResultStore importJobResultStore,
     IServiceScopeFactory serviceScopeFactory,
-    IOptions<ImportJobOptions> importJobOptions)
+    IOptions<ImportJobOptions> importJobOptions,
+    IImportJobQueue importJobQueue)
 {
     // How often the heartbeat loop writes, not how long a missed heartbeat is tolerated for (that's
     // ImportJobResultStore.HeartbeatWindow, checked by the reaper, not here) - these are
@@ -42,6 +43,12 @@ public class ImportJobRunner(
         }
 
         var jobResult = initialResult.Value;
+
+        if (!await Admit(jobIdentifier, importJob.Value, jobResult, cancellationToken))
+        {
+            return;
+        }
+
         // The heartbeat loop runs alongside the job on a timer of its own, independent of the job's
         // progress - so it keeps going through a long single await (a slow Fedora commit, say) and
         // stops only when this job is done, not when it's merely quiet. It uses its own scope and
@@ -97,6 +104,94 @@ public class ImportJobRunner(
         else
         {
             logger.LogError("Failed to update final import job: {JobResultId}, {CodeAndMessage}", jobResult.Id, finalUpdateResult.CodeAndMessage());
+        }
+    }
+
+    /// <summary>
+    /// Whether this job may run now (issues #446 and #461). Admission reserves the job's Fedora staging
+    /// against the configured budget and claims the job, in one step, before anything is written to
+    /// Fedora. Returns false, having dealt with the job, if it must not run now:
+    /// <list type="bullet">
+    /// <item>it could never fit the budget: it is failed at once;</item>
+    /// <item>it doesn't fit yet: it is put back on the queue, to be tried again after a delay;</item>
+    /// <item>it has already started or ended: a second delivery of its message, which is ignored.</item>
+    /// </list>
+    /// </summary>
+    private async Task<bool> Admit(string jobIdentifier, ImportJob importJob, ImportJobResult jobResult,
+        CancellationToken cancellationToken)
+    {
+        var options = importJobOptions.Value;
+        var estimate = StagingEstimate.Bytes(importJob, options.StagingAllowancePerResourceBytes);
+        var budget = options.StagingBudgetBytes;
+
+        if (budget.HasValue && estimate > budget.Value)
+        {
+            var message = $"Import job needs about {StringUtils.FormatFileSize(estimate)} of Fedora staging space, " +
+                          $"more than the whole staging budget of {StringUtils.FormatFileSize(budget.Value)}, so it can never run. " +
+                          "Split the deposit, or raise ImportJobs:StagingBudgetBytes with Fedora's staging volume.";
+            logger.LogError("Import job {JobIdentifier} refused: {Message}", jobIdentifier, message);
+            MarkFailed(jobResult, message);
+            var saved = await importJobResultStore.SaveFinalImportJobResult(jobIdentifier, jobResult, cancellationToken);
+            if (saved.Failure)
+            {
+                logger.LogError("Failed to save refused import job {JobIdentifier}: {CodeAndMessage}",
+                    jobIdentifier, saved.CodeAndMessage());
+            }
+            return false;
+        }
+
+        var admission = await importJobResultStore.TryAdmit(jobIdentifier, estimate, budget, cancellationToken);
+        if (admission.Failure)
+        {
+            // Nothing is reserved or claimed. Try again later rather than drop a job whose message is gone.
+            logger.LogError("Could not admit import job {JobIdentifier}: {CodeAndMessage}; trying again later",
+                jobIdentifier, admission.CodeAndMessage());
+            await RequeueForStaging(jobIdentifier, cancellationToken);
+            return false;
+        }
+
+        switch (admission.Value!.Outcome)
+        {
+            case StagingAdmission.Admitted:
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Import job {JobIdentifier} admitted: reserved {Estimate} of Fedora staging ({ReservedByOthers} already reserved by other jobs)",
+                        jobIdentifier, StringUtils.FormatFileSize(estimate), StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes));
+                }
+                return true;
+
+            case StagingAdmission.WaitForStaging:
+                if (logger.IsEnabled(LogLevel.Information))
+                {
+                    logger.LogInformation(
+                        "Import job {JobIdentifier} waits for Fedora staging: needs {Estimate}, {ReservedByOthers} of {Budget} reserved{Older}",
+                        jobIdentifier, StringUtils.FormatFileSize(estimate),
+                        StringUtils.FormatFileSize(admission.Value.ReservedByOthersBytes), StringUtils.FormatFileSize(budget ?? 0),
+                        admission.Value.OlderJobWaiting ? ", and an older job is waiting first" : "");
+                }
+                await RequeueForStaging(jobIdentifier, cancellationToken);
+                return false;
+
+            default:
+                logger.LogWarning(
+                    "Import job {JobIdentifier} has already started or ended; ignoring this delivery of its message",
+                    jobIdentifier);
+                return false;
+        }
+    }
+
+    private async Task RequeueForStaging(string jobIdentifier, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await importJobQueue.RequeueRequest(jobIdentifier,
+                TimeSpan.FromSeconds(importJobOptions.Value.StagingWaitDelaySeconds), cancellationToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // The reap sweep queues it again once it has waited twice the delay (TakeStaleStagingWaits).
+            logger.LogError(e, "Could not re-queue import job {JobIdentifier}; the reap sweep will", jobIdentifier);
         }
     }
 

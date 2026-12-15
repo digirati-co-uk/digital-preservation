@@ -52,4 +52,37 @@ public class ImportJobOptionsTests
 
         options.HeartbeatIntervalIsSafelyBelowWindow().Should().BeTrue();
     }
+
+    [Fact]
+    public void By_Default_One_Job_At_A_Time_And_No_Staging_Budget_As_Before_446()
+    {
+        var options = new ImportJobOptions();
+
+        options.MaxConcurrentJobs.Should().Be(1);
+        options.StagingBudgetBytes.Should().BeNull();
+        options.StagingAllowancePerResourceBytes.Should().Be(64 * 1024);
+        options.StagingWaitDelaySeconds.Should().Be(300);
+        options.ConcurrencyIsSafelyConfigured().Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(2, 790_000_000_000L, 300, true)]
+    [InlineData(1, 790_000_000_000L, 300, true)]
+    [InlineData(2, null, 300, false)]   // concurrent jobs without a staging budget (#461)
+    [InlineData(0, null, 300, false)]
+    [InlineData(1, 0L, 300, false)]
+    [InlineData(1, null, 0, false)]
+    [InlineData(1, null, 901, false)]   // longer than SQS can delay a message
+    public void Concurrency_Needs_A_Staging_Budget_And_A_Delay_SQS_Can_Honour(
+        int maxConcurrentJobs, long? budget, int delaySeconds, bool expected)
+    {
+        var options = new ImportJobOptions
+        {
+            MaxConcurrentJobs = maxConcurrentJobs,
+            StagingBudgetBytes = budget,
+            StagingWaitDelaySeconds = delaySeconds
+        };
+
+        options.ConcurrencyIsSafelyConfigured().Should().Be(expected);
+    }
 }
