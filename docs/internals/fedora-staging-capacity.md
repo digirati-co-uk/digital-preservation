@@ -199,16 +199,31 @@ It still gives two things:
 
 ## 3. Checks before production
 
-- **A job that can never fit is refused before its transaction opens.** On dev, use a temporarily
-  small budget, never a real full disk: RFC 010A says disk-exhaustion tests only belong on an
-  isolated filesystem.
-- **A job that doesn't fit yet waits,** then is admitted once the earlier job ends.
-- **Two importers can't both take the last space.** A test against Postgres, with two concurrent
-  admissions.
-- **Every ending releases the reservation:** a commit, a failure, a reaped job and a reconciled
-  commit.
-- **After an importer restart,** the job's reservation goes once it's reaped, and Fedora's staging
-  has already gone (`EBSFilesystemUtilized`).
+All run on 16 December 2026, on dev (Fedora 7.1.0, #569 with two concurrent jobs). The budget was
+temporarily 100 MB (`ImportJobs:StagingBudgetBytes`), applied from an unpushed branch and then put
+back to 790 GB, never a real full disk: RFC 010A says disk-exhaustion tests only belong on an
+isolated filesystem. Details: [#461](https://github.com/digirati-co-uk/digital-preservation/issues/461).
+
+| Check | Result |
+|---|---|
+| **A job that can never fit is refused before its transaction opens** | ✅ A 141 MB deposit was refused about a second after arriving: "needs about 134.8MB … more than the whole staging budget of 95.4MB, so it can never run". Fedora saw only existence checks (`HEAD`), with no transaction |
+| **A job that doesn't fit yet waits,** then is admitted once the earlier job ends | ✅ The second of two 52.5 MB jobs logged "waits for Fedora staging" and was re-queued for 300 s, then was admitted with 0 B reserved by others after the first had ended |
+| **Two importers can't both take the last space** | ✅ #569's Postgres race tests, in CI |
+| **Every ending releases the reservation:** a commit | ✅ Each next job was admitted with 0 B reserved by others |
+| … a failure | ✅ Fedora refused a file with a wrong declared SHA-256 ("Checksum mismatch"), and the next job saw 0 B reserved |
+| … a reaped job, **after an importer restart** | ✅ The importer was stopped while writing. Fedora's staging was back to 0 within a minute (`EBSFilesystemUtilized`), and the reaper marked the job abandoned about 10 minutes after its last heartbeat. The next job saw 0 B reserved |
+| … a reconciled commit | ✅ The importer was stopped 8 s into a commit. Fedora finished the commit anyway, and the reconciler found the transaction gone (404) and the group present, so it recorded the job as completed. The next job saw 0 B reserved |
+
+**Three things the checks showed:**
+- **Stopping the importer** (an ECS stop, as a deploy or task retirement does) cancels its running
+  job, but it exits before saving a result. So the reaper or the reconciler still settles the job.
+- **Timing:** the reaper and the reconciler run in the **Storage API**, not the importer. Their log
+  lines ("reap sweep reaped …", "Reconciled interrupted commit …") are under
+  `dlip-pres-dev-storage-api`. They sweep every `ReapSweepIntervalMinutes` (5) and act on jobs with
+  no heartbeat for `HeartbeatWindowMinutes` (10), so they take 10 to 15 minutes after the importer
+  stops.
+- **A failed create's result** carries a second, misleading error ("reported success, but its new
+  version could not be established"): [#571](https://github.com/digirati-co-uk/digital-preservation/issues/571).
 
 ## 4. How #569 implements it
 
