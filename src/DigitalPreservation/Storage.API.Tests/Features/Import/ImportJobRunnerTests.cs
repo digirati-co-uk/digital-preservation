@@ -167,6 +167,67 @@ public class ImportJobRunnerTests
     }
 
     /// <summary>
+    /// Issue #571: a failed create has no group to read back. Its result keeps its own error and
+    /// isn't also told it "reported success, but its new version could not be established".
+    /// </summary>
+    [Fact]
+    public async Task A_Failed_Create_Whose_Group_Does_Not_Exist_Keeps_Only_Its_Own_Error()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.CompletedWithErrors,
+                SourceVersion = null,
+                Errors = [new Error { Message = "Conflict: PUT cc/thing/objects/a.tif failed; Checksum mismatch" }]
+            }));
+        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
+            .Returns(Result.Fail<PreservedResource>(ErrorCodes.NotFound, ""));
+
+        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.CompletedWithErrors
+                    && r.Errors != null
+                    && r.Errors.Length == 1
+                    && r.Errors[0].Message!.Contains("Checksum mismatch")),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    /// Issue #350, unchanged by #571: a job that reported success but whose group can't be read
+    /// back must not stand as a silent success.
+    /// </summary>
+    [Fact]
+    public async Task A_Successful_Job_Whose_Group_Cannot_Be_Read_Back_Is_Recorded_As_An_Error()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.Completed
+            }));
+        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
+            .Returns(Result.Fail<PreservedResource>(ErrorCodes.NotFound, ""));
+
+        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.CompletedWithErrors
+                    && r.Errors != null
+                    && r.Errors.Any(e => e.Message!.Contains("could not be established"))),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
     /// The new-group case has no SourceVersion to compare against - any version at all confirms
     /// the create landed, so this must not be flagged as the "version did not change" error.
     /// </summary>
