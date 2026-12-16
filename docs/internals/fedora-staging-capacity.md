@@ -60,7 +60,17 @@ the job ends is therefore cautious, not wrong.
 - **Abandoned transaction:** if the importer dies, Fedora's transaction expires after
   `fcrepo.session.timeout`, which defaults to 3 minutes. A sweep, run every session timeout,
   rolls it back, and that deletes its staging. So staging is freed **within twice the session
-  timeout (6 minutes)** of the importer's last keep-alive.
+  timeout (6 minutes)** of the importer's last keep-alive, **unless a long commit is running**
+  (below).
+- **The sweep waits behind a long commit.** Seen on 16 December during #446's tests:
+  - **What happened:** a 38.7 GB commit took 25 minutes. Its own transaction counted as expired partway
+    through, and the sweep, which runs on one thread, waited for that commit to finish before
+    trying to roll it back.
+  - **The result:** at 10:26:46 Fedora logged `Failed to rollback expired transaction … already
+    committed`, which is harmless (the import was saved at v1). It then rolled back 288 other
+    expired transactions, all short reads, at once.
+  - **What it means:** while a long commit runs, no abandoned transaction is cleaned up, so an
+    abandoned transaction's staging can stay for as long as that commit, not 6 minutes.
 - **Fedora restart:** ECS gives each new Fedora task a fresh EBS volume (`configure_at_launch`), so
   nothing staged survives a restart.
 
@@ -167,6 +177,22 @@ separate release step to forget:
   breaks that ordering, so **no imports run while the timeout is raised**. The rollback procedure
   (section F, [#546](https://github.com/digirati-co-uk/digital-preservation/pull/546)) already
   keeps the importer at 0 then.
+- **A long commit breaks it too, more mildly.** Fedora's sweep waits behind any long commit (section 1).
+  - **How:** if an importer dies while another job's long commit is running, the reaper releases
+    the dead job's reservation after 10 minutes, but its staging stays until that commit ends.
+  - **The effect:** for that time, staging can exceed the reservations by up to the dead job's
+    size. It needs two things at once: an importer dying, and another job committing for longer
+    than about 10 minutes.
+  - **Where the limit is:** the headroom, which is the filesystem minus the budget. On dev that's
+    1,055.7 GB minus 790 GB, about 265 GB.
+    - **Up to the headroom:** one dead job's staging that size fits.
+    - **Bigger than the headroom:** it could fill the disk while the long commit runs. A new job
+      admitted into the released space can use up to the whole budget alongside it, faster than
+      the 80% alarm can help.
+  - **Why it's accepted:** it needs three things at once: an importer dying, a large job, and
+    another job's commit running for longer than about 10 minutes.
+  - **Not done:** making the reaper wait for Fedora's sweep. Nothing in Fedora's API says when
+    the sweep last ran, and the case is rare.
 - **A reservation that outlives Fedora's staging** (for example a reconciled commit, or a commit's
   last 16 minutes) only makes the rule more cautious, for that one job's duration.
 
@@ -179,16 +205,31 @@ It still gives two things:
 
 ## 3. Checks before production
 
-- **A job that can never fit is refused before its transaction opens.** On dev, use a temporarily
-  small budget, never a real full disk: RFC 010A says disk-exhaustion tests only belong on an
-  isolated filesystem.
-- **A job that doesn't fit yet waits,** then is admitted once the earlier job ends.
-- **Two importers can't both take the last space.** A test against Postgres, with two concurrent
-  admissions.
-- **Every ending releases the reservation:** a commit, a failure, a reaped job and a reconciled
-  commit.
-- **After an importer restart,** the job's reservation goes once it's reaped, and Fedora's staging
-  has already gone (`EBSFilesystemUtilized`).
+All run on 16 December 2026, on dev (Fedora 7.1.0, #569 with two concurrent jobs). The budget was
+temporarily 100 MB (`ImportJobs:StagingBudgetBytes`), applied from an unpushed branch and then put
+back to 790 GB, never a real full disk: RFC 010A says disk-exhaustion tests only belong on an
+isolated filesystem. Details: [#461](https://github.com/digirati-co-uk/digital-preservation/issues/461).
+
+| Check | Result |
+|---|---|
+| **A job that can never fit is refused before its transaction opens** | ✅ A 141 MB deposit was refused about a second after arriving: "needs about 134.8MB … more than the whole staging budget of 95.4MB, so it can never run". Fedora saw only existence checks (`HEAD`), with no transaction |
+| **A job that doesn't fit yet waits,** then is admitted once the earlier job ends | ✅ The second of two 52.5 MB jobs logged "waits for Fedora staging" and was re-queued for 300 s, then was admitted with 0 B reserved by others after the first had ended |
+| **Two importers can't both take the last space** | ✅ #569's Postgres race tests, in CI |
+| **Every ending releases the reservation:** a commit | ✅ Each next job was admitted with 0 B reserved by others |
+| … a failure | ✅ Fedora refused a file with a wrong declared SHA-256 ("Checksum mismatch"), and the next job saw 0 B reserved |
+| … a reaped job, **after an importer restart** | ✅ The importer was stopped while writing. Fedora's staging was back to 0 within a minute (`EBSFilesystemUtilized`), and the reaper marked the job abandoned about 10 minutes after its last heartbeat. The next job saw 0 B reserved |
+| … a reconciled commit | ✅ The importer was stopped 8 s into a commit. Fedora finished the commit anyway, and the reconciler found the transaction gone (404) and the group present, so it recorded the job as completed. The next job saw 0 B reserved |
+
+**Three things the checks showed:**
+- **Stopping the importer** (an ECS stop, as a deploy or task retirement does) cancels its running
+  job, but it exits before saving a result. So the reaper or the reconciler still settles the job.
+- **Timing:** the reaper and the reconciler run in the **Storage API**, not the importer. Their log
+  lines ("reap sweep reaped …", "Reconciled interrupted commit …") are under
+  `dlip-pres-dev-storage-api`. They sweep every `ReapSweepIntervalMinutes` (5) and act on jobs with
+  no heartbeat for `HeartbeatWindowMinutes` (10), so they take 10 to 15 minutes after the importer
+  stops.
+- **A failed create's result** carries a second, misleading error ("reported success, but its new
+  version could not be established"): [#571](https://github.com/digirati-co-uk/digital-preservation/issues/571).
 
 ## 4. How #569 implements it
 

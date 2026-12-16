@@ -205,7 +205,10 @@ Startup fails fast if `HeartbeatIntervalSeconds` is configured at or above `Hear
 An importer runs up to `ImportJobs:MaxConcurrentJobs` jobs at once (default **1**, the behaviour before #446), one per worker loop. They are always for different Archival Groups, because a group has at most one active job (#460, above). Above 1, startup requires `ImportJobs:StagingBudgetBytes`: concurrent jobs are what can fill Fedora's staging disk.
 
 **Only set `MaxConcurrentJobs` above 1 in an environment that runs Fedora 7.1.0.**
-- **Why:** concurrent commits that add resources under the same parent container could deadlock in Fedora's `containment` table. fcrepo#2383 fixes that, and the fix is only in `fcrepo-7.1.0`. 6.5.1 has the same unordered updates and is untested with concurrent commits.
+- **Why:** fcrepo#2383, only in `fcrepo-7.1.0`, sorts the `containment` rows a commit updates (one per parent that gained or lost a child), and fixes Fedora's retry when a lock fails.
+  - **Our imports can't produce that deadlock**, on any version. A deadlock needs two commits that share at least two parent rows, taken in opposite orders. `FedoraClient.ContainerCanBeCreatedAtPath` refuses to create an Archival Group unless every ancestor already exists as a Container, so a group's containment parent is always its URI parent. Everything else a job adds is inside its own group, and only one job runs per group. So two jobs share at most one parent row: the container the group sits in.
+  - **The rule stays anyway.** It costs nothing, every environment is moving to 7.1.0, and #2383's retry fix covers any lock failure, not just this deadlock.
+  - **What #446's check C showed** (two new groups under one parent, three times): two commits adding a child to the same parent don't block or fail each other.
 - **After a rollback to 6.5.1,** set the importer back to one job before it starts (section F, step 9).
 
 **Admission.** Before a job opens its Fedora transaction, `ImportJobRunner` asks `ImportJobResultStore.TryAdmit` for room. Fedora holds every byte of an import on its own disk until the commit: measured on dev, the content's size plus about 0.1%, freed partway through the commit, once the content is in S3.
