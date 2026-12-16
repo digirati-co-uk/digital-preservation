@@ -286,9 +286,16 @@ public class ImportJobRunner(
     /// The job reported success, but its new version could not even be established - the group
     /// could not be read back at all. That must not stand as a silent success (issue #350): record
     /// it as an error on the result, the same as a job that fails any other way.
+    /// Only for a job that itself reported Completed, as with the "version did not change" check
+    /// above (#383): a failed job already carries its real error, and a failed create has no group
+    /// to read back, so this would add a second, misleading "reported success" error (#571).
     /// </summary>
     private static void RecordVersionCouldNotBeEstablished(ImportJobResult jobResult, string? reason)
     {
+        if (jobResult.Status != ImportJobStates.Completed)
+        {
+            return;
+        }
         var message = $"Import job reported success, but its new version could not be established: {reason}";
         jobResult.Errors = [.. jobResult.Errors ?? [], new Error { Message = message }];
         jobResult.Status = ImportJobStates.CompletedWithErrors;
