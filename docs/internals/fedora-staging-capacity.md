@@ -183,8 +183,14 @@ separate release step to forget:
   - **The effect:** for that time, staging can exceed the reservations by up to the dead job's
     size. It needs two things at once: an importer dying, and another job committing for longer
     than about 10 minutes.
-  - **Why it's accepted:** the budget is 75% of the filesystem, and the staging-disk alarm is at 80%.
-    So one job of overlap fits, and the alarm would show it.
+  - **Where the limit is:** the headroom, which is the filesystem minus the budget. On dev that's
+    1,055.7 GB minus 790 GB, about 265 GB.
+    - **Up to the headroom:** one dead job's staging that size fits.
+    - **Bigger than the headroom:** it could fill the disk while the long commit runs. A new job
+      admitted into the released space can use up to the whole budget alongside it, faster than
+      the 80% alarm can help.
+  - **Why it's accepted:** it needs three things at once: an importer dying, a large job, and
+    another job's commit running for longer than about 10 minutes.
   - **Not done:** making the reaper wait for Fedora's sweep. Nothing in Fedora's API says when
     the sweep last ran, and the case is rare.
 - **A reservation that outlives Fedora's staging** (for example a reconciled commit, or a commit's
