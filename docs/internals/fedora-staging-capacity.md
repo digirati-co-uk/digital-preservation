@@ -60,7 +60,17 @@ the job ends is therefore cautious, not wrong.
 - **Abandoned transaction:** if the importer dies, Fedora's transaction expires after
   `fcrepo.session.timeout`, which defaults to 3 minutes. A sweep, run every session timeout,
   rolls it back, and that deletes its staging. So staging is freed **within twice the session
-  timeout (6 minutes)** of the importer's last keep-alive.
+  timeout (6 minutes)** of the importer's last keep-alive, **unless a long commit is running**
+  (below).
+- **The sweep waits behind a long commit.** Seen on 16 December during #446's tests:
+  - **What happened:** a 38.7 GB commit took 25 minutes. Its own transaction counted as expired partway
+    through, and the sweep, which runs on one thread, waited for that commit to finish before
+    trying to roll it back.
+  - **The result:** at 10:26:46 Fedora logged `Failed to rollback expired transaction … already
+    committed`, which is harmless (the import was saved at v1). It then rolled back 288 other
+    expired transactions, all short reads, at once.
+  - **What it means:** while a long commit runs, no abandoned transaction is cleaned up, so an
+    abandoned transaction's staging can stay for as long as that commit, not 6 minutes.
 - **Fedora restart:** ECS gives each new Fedora task a fresh EBS volume (`configure_at_launch`), so
   nothing staged survives a restart.
 
@@ -167,6 +177,16 @@ separate release step to forget:
   breaks that ordering, so **no imports run while the timeout is raised**. The rollback procedure
   (section F, [#546](https://github.com/digirati-co-uk/digital-preservation/pull/546)) already
   keeps the importer at 0 then.
+- **A long commit breaks it too, more mildly.** Fedora's sweep waits behind any long commit (section 1).
+  - **How:** if an importer dies while another job's long commit is running, the reaper releases
+    the dead job's reservation after 10 minutes, but its staging stays until that commit ends.
+  - **The effect:** for that time, staging can exceed the reservations by up to the dead job's
+    size. It needs two things at once: an importer dying, and another job committing for longer
+    than about 10 minutes.
+  - **Why it's accepted:** the budget is 75% of the filesystem, and the staging-disk alarm is at 80%.
+    So one job of overlap fits, and the alarm would show it.
+  - **Not done:** making the reaper wait for Fedora's sweep. Nothing in Fedora's API says when
+    the sweep last ran, and the case is rare.
 - **A reservation that outlives Fedora's staging** (for example a reconciled commit, or a commit's
   last 16 minutes) only makes the rule more cautious, for that one job's duration.
 
