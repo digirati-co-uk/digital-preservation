@@ -170,22 +170,59 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
         (await PutContainer($"{parent}/gone")).Should().Be(HttpStatusCode.Created);
         (await PutBinary($"{parent}/file.txt", Bytes("a file"))).Should().Be(HttpStatusCode.Created);
 
+        await DeleteLeavingTheSearchIndex($"{parent}/gone");
+
+        var db = Fedora.CreateFedoraDb();
+        db.Available.Should().BeTrue("FedoraDB reads Fedora's search_rdf_type table");
+        var fromDb = await db.GetPopulatedContainer(At(parent));
+
+        fromDb!.Binaries.Should().ContainSingle("files are still listed");
+        fromDb.Containers.Select(c => c.Id!.ToString()).Should()
+            .ContainSingle().Which.Should().EndWith($"/{parent}/kept", "the deleted child is ended in containment");
+    }
+
+    /// <summary>
+    /// #575 review: search joins containment to the search index too, so it must also skip a deleted
+    /// file whose search-index rows a rollback left behind.
+    /// </summary>
+    [Fact]
+    public async Task Search_Skips_A_Deleted_File_Even_When_The_Search_Index_Still_Has_It()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var parent = NewPath("search-deleted");
+        (await PutContainer(parent)).Should().Be(HttpStatusCode.Created);
+        (await PutBinary($"{parent}/kept-{token}.txt", Bytes("kept"))).Should().Be(HttpStatusCode.Created);
+        (await PutBinary($"{parent}/gone-{token}.txt", Bytes("gone"))).Should().Be(HttpStatusCode.Created);
+
+        await DeleteLeavingTheSearchIndex($"{parent}/gone-{token}.txt");
+
+        var db = Fedora.CreateFedoraDb();
+        (await db.GetSearchCount(token)).Should().Be(1, "the deleted file is ended in containment");
+        (await db.GetSimpleSearch(token)).Should().ContainSingle()
+            .Which.FedoraId.Should().EndWith($"/{parent}/kept-{token}.txt");
+    }
+
+    /// <summary>
+    /// Deletes a resource, then puts back the search-index rows the delete removed, as a restored older
+    /// copy of the database would still have them. Fedora's containment row stays, ended.
+    /// </summary>
+    private async Task DeleteLeavingTheSearchIndex(string path)
+    {
         await using var connection = new NpgsqlConnection(Fedora.DatabaseConnectionString);
         await connection.OpenAsync(Ct);
-        var goneLike = $"%/{parent}/gone";
+        var like = $"%/{path}";
         var searchRow = await connection.QuerySingleAsync<StaleSearchRow>(
             "select id, fedora_id as FedoraId, created, modified, content_size as ContentSize, mime_type as MimeType " +
-            "from simple_search where fedora_id like @goneLike", new { goneLike });
+            "from simple_search where fedora_id like @like", new { like });
         var typeIds = (await connection.QueryAsync<long>(
             "select rdf_type_id from search_resource_rdf_type where resource_id = @id", new { id = searchRow.Id })).ToList();
 
-        using (var delete = await Fedora.Client.DeleteAsync(At($"{parent}/gone"), Ct))
+        using (var delete = await Fedora.Client.DeleteAsync(At(path), Ct))
         {
             delete.StatusCode.Should().Be(HttpStatusCode.NoContent);
         }
 
-        // Put back the search-index rows a delete removes, as a restored older copy would still have them.
-        if (await connection.ExecuteScalarAsync<int>("select count(*) from simple_search where fedora_id like @goneLike", new { goneLike }) == 0)
+        if (await connection.ExecuteScalarAsync<int>("select count(*) from simple_search where fedora_id like @like", new { like }) == 0)
         {
             var newId = await connection.ExecuteScalarAsync<long>(
                 "insert into simple_search (fedora_id, created, modified, content_size, mime_type) " +
@@ -196,14 +233,6 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
                     "insert into search_resource_rdf_type (resource_id, rdf_type_id) values (@newId, @typeId)", new { newId, typeId });
             }
         }
-
-        var db = Fedora.CreateFedoraDb();
-        db.Available.Should().BeTrue("FedoraDB reads Fedora's search_rdf_type table");
-        var fromDb = await db.GetPopulatedContainer(At(parent));
-
-        fromDb!.Binaries.Should().ContainSingle("files are still listed");
-        fromDb.Containers.Select(c => c.Id!.ToString()).Should()
-            .ContainSingle().Which.Should().EndWith($"/{parent}/kept", "the deleted child is ended in containment");
     }
 
     private sealed class StaleSearchRow

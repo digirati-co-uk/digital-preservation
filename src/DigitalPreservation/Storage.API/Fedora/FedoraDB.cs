@@ -168,6 +168,7 @@ public class FedoraDB
                   FROM containment AS C
                   INNER JOIN simple_search AS S on C.fedora_id = S.fedora_id
                   WHERE S.fedora_id ILIKE @text
+                  AND C.end_time is null
                   AND mime_type is not null
                   ORDER BY created DESC
                   LIMIT  @pageSize
@@ -204,6 +205,7 @@ public class FedoraDB
                   FROM containment AS C
                   INNER JOIN simple_search AS S on C.fedora_id = S.fedora_id
                   WHERE S.fedora_id ILIKE @text
+                  AND C.end_time is null
                   AND mime_type is not null
                   """;
         var count = await GetConnection()
