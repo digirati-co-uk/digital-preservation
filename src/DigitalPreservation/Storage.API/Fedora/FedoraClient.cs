@@ -664,9 +664,10 @@ internal class FedoraClient(
             .InTransaction(transaction)
             .WithDigest(binary.Digest, "sha-256"); // move algorithm choice to constant
 
-        // This could instead reference the file in S3, for Fedora to fetch
-        // https://fedora-project.slack.com/archives/C8B5TSR4J/p1710164226000799
-        // ^ not possible rn - but can use a signed HTTP url to fetch! (TODO)
+        // The bytes are streamed through the importer, deliberately. Fedora could fetch them itself
+        // (external content from a presigned URL, #450), but measured on a 38.7 GB import the
+        // importer isn't the constraint: 14% CPU, under 90 MB of memory, at the same ~65 MB/s per
+        // file a single S3 stream gives. See docs/internals/fedora-fetch-stage-1.md before changing it.
         
         Stream putStream;
         try
