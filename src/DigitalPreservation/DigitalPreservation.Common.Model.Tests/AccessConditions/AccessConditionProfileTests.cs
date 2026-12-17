@@ -25,6 +25,54 @@ public class AccessConditionProfileTests
         parse.Should().NotThrow();
     }
 
+    [Fact]
+    public void The_annotated_Leeds_profile_holds_the_same_data_as_the_deployed_one()
+    {
+        // leeds.jsonc is leeds.json with comments for the people who maintain it (what is a key
+        // written to METS, what is free text). The API reads leeds.json, so this keeps the annotated
+        // copy from drifting: a change to one must be made to both.
+        var folder = Path.Combine(AppContext.BaseDirectory, "AccessConditionProfiles");
+        using var deployed = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "leeds.json")));
+        using var annotated = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(folder, "leeds.jsonc")),
+            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
+
+        FirstDifference(deployed.RootElement, annotated.RootElement, "$").Should().BeNull(
+            "leeds.jsonc must hold exactly the data in leeds.json; make the same change to both");
+    }
+
+    /// <summary>The path of the first place two JSON values differ, or null if they are the same.</summary>
+    private static string? FirstDifference(JsonElement expected, JsonElement actual, string path)
+    {
+        if (expected.ValueKind != actual.ValueKind)
+            return $"{path}: {expected.ValueKind} in leeds.json, {actual.ValueKind} in leeds.jsonc";
+        switch (expected.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var expectedNames = expected.EnumerateObject().Select(p => p.Name).ToList();
+                var actualNames = actual.EnumerateObject().Select(p => p.Name).ToList();
+                var missing = expectedNames.Except(actualNames).FirstOrDefault();
+                if (missing != null) return $"{path}.{missing}: missing from leeds.jsonc";
+                var extra = actualNames.Except(expectedNames).FirstOrDefault();
+                if (extra != null) return $"{path}.{extra}: in leeds.jsonc but not leeds.json";
+                return expectedNames
+                    .Select(name => FirstDifference(expected.GetProperty(name), actual.GetProperty(name), $"{path}.{name}"))
+                    .FirstOrDefault(difference => difference != null);
+            case JsonValueKind.Array:
+                var expectedItems = expected.EnumerateArray().ToList();
+                var actualItems = actual.EnumerateArray().ToList();
+                if (expectedItems.Count != actualItems.Count)
+                    return $"{path}: {expectedItems.Count} items in leeds.json, {actualItems.Count} in leeds.jsonc";
+                return expectedItems
+                    .Select((item, i) => FirstDifference(item, actualItems[i], $"{path}[{i}]"))
+                    .FirstOrDefault(difference => difference != null);
+            default:
+                return expected.GetRawText() == actual.GetRawText()
+                    ? null
+                    : $"{path}: {expected.GetRawText()} in leeds.json, {actual.GetRawText()} in leeds.jsonc";
+        }
+    }
+
     // ---- The standard model -----------------------------------------------------------------
 
     [Fact]
