@@ -125,6 +125,36 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
         (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// #580: deleting an empty container without purge succeeds, and leaves a tombstone. It used to
+    /// delete the container but report UnknownError.
+    /// </summary>
+    [Fact]
+    public async Task Deleting_A_Container_Without_Purge_Succeeds_And_Leaves_A_Tombstone()
+    {
+        var path = NewPath("delete-no-purge");
+        (await PutContainer(path)).Should().Be(HttpStatusCode.Created);
+        var client = Fedora.CreateClient(StorageServing(Bytes("x")));
+
+        var deleted = await client.DeleteContainerOutsideOfArchivalGroup(path, Caller, purge: false, Ct);
+
+        deleted.Success.Should().BeTrue(deleted.ErrorMessage);
+        (await StatusOf(path)).Should().Be(HttpStatusCode.Gone, "the URL is kept, as a tombstone");
+    }
+
+    [Fact]
+    public async Task Deleting_A_Container_With_Purge_Succeeds_And_Frees_The_Url()
+    {
+        var path = NewPath("delete-purge");
+        (await PutContainer(path)).Should().Be(HttpStatusCode.Created);
+        var client = Fedora.CreateClient(StorageServing(Bytes("x")));
+
+        var deleted = await client.DeleteContainerOutsideOfArchivalGroup(path, Caller, purge: true, Ct);
+
+        deleted.Success.Should().BeTrue(deleted.ErrorMessage);
+        (await StatusOf(path)).Should().Be(HttpStatusCode.NotFound, "the tombstone is purged");
+    }
+
     [Fact]
     public async Task A_Deleted_Binary_Leaves_A_Tombstone()
     {

@@ -842,6 +842,9 @@ internal class FedoraClient(
                 {
                     return await PurgeTombstone(cancellationToken, fedoraLocation);
                 }
+                // Deleted, leaving a tombstone that reserves the URL (#580: this used to fall through
+                // to the UnknownError below, so a delete that worked was reported as a failure).
+                return Result.Ok();
             }
             else
             {
