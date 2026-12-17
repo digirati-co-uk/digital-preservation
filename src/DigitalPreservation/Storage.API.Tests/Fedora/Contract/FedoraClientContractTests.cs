@@ -72,6 +72,57 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
         (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// #462: a deposit file that changed after the import job's diff. Fedora refuses it against the
+    /// job's digest, and the failure says what probably happened and what to do.
+    /// </summary>
+    [Fact]
+    public async Task A_Source_That_Changed_After_The_Diff_Is_Refused_And_The_Failure_Says_So()
+    {
+        var group = NewPath("changed-source");
+        var client = Fedora.CreateClient(StorageServing(Bytes("the file as it is now")));
+        var transaction = await client.BeginTransaction();
+        (await client.CreateArchivalGroup(group, Caller, "Group", transaction, Ct)).Success.Should().BeTrue();
+
+        var binary = NewBinary($"{group}/file.txt", Bytes("the file as the diff saw it"), "File");
+        var put = await client.PutBinary(binary, Caller, transaction, Ct);
+
+        put.Failure.Should().BeTrue();
+        put.ErrorCode.Should().Be(ErrorCodes.Conflict);
+        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed")
+            .And.Contain("Checksum mismatch")
+            .And.Contain("may have changed after this import job was made");
+        await client.RollbackTransaction(transaction);
+        (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// #462: a deposit file that's gone when the import reaches it. The failure names the source and
+    /// the reason, rather than "HttpRequestMessage for binary PUT is null", and nothing is written.
+    /// </summary>
+    [Fact]
+    public async Task A_Source_That_Is_Gone_Fails_Naming_It()
+    {
+        var group = NewPath("missing-source");
+        var storage = A.Fake<IStorage>();
+        A.CallTo(() => storage.GetStream(A<Uri>._)).Returns(Task.FromResult(
+            Result.Fail<(Stream?, DateTime)>(ErrorCodes.NotFound, $"Could not get stream for s3://deposit-bucket/{group}/file.txt")));
+        var client = Fedora.CreateClient(storage);
+        var transaction = await client.BeginTransaction();
+        (await client.CreateArchivalGroup(group, Caller, "Group", transaction, Ct)).Success.Should().BeTrue();
+
+        var put = await client.PutBinary(NewBinary($"{group}/file.txt", Bytes("never read"), "File"), Caller, transaction, Ct);
+
+        put.Failure.Should().BeTrue();
+        put.ErrorCode.Should().Be(ErrorCodes.NotFound);
+        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed: its source s3://deposit-bucket/{group}/file.txt could not be read ({ErrorCodes.NotFound}).")
+            .And.Contain("moved or deleted after this import job was made")
+            .And.NotContain("HttpRequestMessage")
+            .And.NotContain("Could not get stream", "the source is named once, not again in storage's reason");
+        await client.RollbackTransaction(transaction);
+        (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
+    }
+
     [Fact]
     public async Task A_Deleted_Binary_Leaves_A_Tombstone()
     {
