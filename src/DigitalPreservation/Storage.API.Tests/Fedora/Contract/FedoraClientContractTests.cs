@@ -115,9 +115,10 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
 
         put.Failure.Should().BeTrue();
         put.ErrorCode.Should().Be(ErrorCodes.NotFound);
-        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed: its source s3://deposit-bucket/{group}/file.txt could not be read")
+        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed: its source s3://deposit-bucket/{group}/file.txt could not be read ({ErrorCodes.NotFound}).")
             .And.Contain("moved or deleted after this import job was made")
-            .And.NotContain("HttpRequestMessage");
+            .And.NotContain("HttpRequestMessage")
+            .And.NotContain("Could not get stream", "the source is named once, not again in storage's reason");
         await client.RollbackTransaction(transaction);
         (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
     }

@@ -689,7 +689,9 @@ internal class FedoraClient(
             else
             {
                 logger.LogError("Unable to read origin as stream: {CodeAndMessage}", streamResult.CodeAndMessage());
-                return SourceUnreadable(binary, streamResult.ErrorCode, streamResult.ErrorMessage);
+                // Storage's message repeats the S3 URI ("Could not get stream for s3://..."), which the
+                // failure already names, so the error code is the useful part here.
+                return SourceUnreadable(binary, streamResult.ErrorCode, streamResult.ErrorCode ?? ErrorCodes.UnknownError);
             }
         }
         catch (Exception e)
