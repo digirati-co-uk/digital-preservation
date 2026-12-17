@@ -344,7 +344,12 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 - **Expect:** four alarms, or three if Fedora has no EBS volume, all `OK` and pointing at the Slack topic.
 - **Rollback:** `terraform destroy -target=module.fedora_alarms`. Nothing restarts.
 
-### C. Fedora: #89 and #92 together (per environment, one restart)
+### C. Fedora: #89, #92 and #102 together (per environment, one restart)
+
+**Before the first window, once: merge preservation-ops #102.**
+- **What it does:** moves test's and production's `bootstrapper_image` to `…:b693bce…`, the bootstrap that logs property names (#442). #92 moved only dev's.
+- **Why first:** this section plans from `main`. Without #102 merged, step 2's plan shows no bootstrap image change, and step 5's bootstrap log check fails.
+- **Merging applies nothing.** Step 4's apply does, in this same restart, so there's no extra restart.
 
 1. **Scale the importer to zero,** after checking nothing is running (see Before any window). Scale it back up after step 6.
 2. From a `main` checkout, in `infrastructure/<env>/services`: `terraform plan -target=module.fedora -out=fedora.tfplan`.
@@ -355,7 +360,7 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 4. `terraform apply fedora.tfplan`. **Fedora restarts.** On dev it was down for about 3 minutes while a new EBS volume attached. This first deployment may still use the old settings and overlap two tasks, so watch `{env}-fedora-more-than-one-healthy`.
 5. **Check:**
    - `aws ecs describe-services … --query "services[0].deploymentConfiguration"` shows `0` and `100`;
-   - the bootstrap log has `wrote property "fcrepo.ocfl.s3.timeout.connection.seconds"`;
+   - the bootstrap log has `wrote property "fcrepo.ocfl.s3.timeout.connection.seconds"`. This is #102's image at work, and it completes #442's "done when" for this environment;
    - Fedora's startup log has `Command line argument: -Dfcrepo.log=INFO` and `-Dfcrepo.log.kernel=DEBUG`;
    - Fedora is healthy behind the load balancer;
    - a small import completes, and Fedora's log shows its `Committing transaction` and `Committed transaction` lines.
