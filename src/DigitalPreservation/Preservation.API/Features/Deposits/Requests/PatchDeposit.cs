@@ -39,7 +39,31 @@ public class PatchDepositHandler(
             bool? archivalGroupExists = null;
             var mintedId = request.Deposit.Id!.GetSlug();
 
-            if (!request.Deposit.Archived.HasValue)
+            var entityReturn = await GetAndValidateDeposit(mintedId, callerIdentity, cancellationToken);
+            if (entityReturn.Result != null && entityReturn.Result.Failure)
+            {
+                return entityReturn.Result;
+            }
+
+            var entity = entityReturn.Value!;
+
+            // Archiving is the Deposit Archiver's step, after it has removed the deposit's files. It
+            // only applies to a preserved, inactive Deposit, and it changes nothing else: any other
+            // fields sent with it are ignored, so archiving can't be used to skip the Archival Group
+            // checks below. An `archived` value sent for a Deposit that is already archived (the UI
+            // sends the whole Deposit back) is ignored, and the rest is an ordinary patch.
+            if (request.Deposit.Archived.HasValue && !entity.Archived.HasValue)
+            {
+                if (entity.Status != DepositStates.Preserved || entity.Active)
+                {
+                    return Result.FailNotNull<Deposit>(ErrorCodes.Conflict,
+                        $"Only a preserved, inactive Deposit can be archived; this one is {entity.Status}" +
+                        (entity.Active ? " and active" : ""));
+                }
+                entity.Archived = request.Deposit.Archived.Value;
+                entity.Status = DepositStates.Archived;
+            }
+            else
             {
                 var (agExists, validateAgResult) = await ArchivalGroupRequestValidator
                     .ValidateArchivalGroup(dbContext, storageApiClient, request.Deposit, mintedId);
@@ -50,37 +74,20 @@ public class PatchDepositHandler(
                 {
                     return Result.FailNotNull<Deposit>(validateAgResult.ErrorCode!, validateAgResult.ErrorMessage);
                 }
-            }
 
-            var entityReturn = await GetAndValidateDeposit(mintedId, callerIdentity, cancellationToken);
-            if (entityReturn.Result != null && entityReturn.Result.Failure)
-            {
-                return entityReturn.Result;
-            }
-
-            var entity = entityReturn.Value!;
-
-            // there are only some patchable fields
-            if (request.Deposit.SubmissionText.HasText())
-            {
-                entity.SubmissionText = request.Deposit.SubmissionText;
-            }
-            if (request.Deposit.ArchivalGroup != null)
-            {
-                entity.ArchivalGroupPathUnderRoot = request.Deposit.ArchivalGroup.GetPathUnderRoot(true);
-            }
-            if (request.Deposit.ArchivalGroupName.HasText())
-            {
-                entity.ArchivalGroupName = request.Deposit.ArchivalGroupName;
-            }
-
-            if (request.Deposit.Archived.HasValue)
-            {
-                entity.Archived = request.Deposit.Archived.Value;
-                entity.Status = DepositStates.Archived;
-            }
-            else
-            {
+                // there are only some patchable fields
+                if (request.Deposit.SubmissionText.HasText())
+                {
+                    entity.SubmissionText = request.Deposit.SubmissionText;
+                }
+                if (request.Deposit.ArchivalGroup != null)
+                {
+                    entity.ArchivalGroupPathUnderRoot = request.Deposit.ArchivalGroup.GetPathUnderRoot(true);
+                }
+                if (request.Deposit.ArchivalGroupName.HasText())
+                {
+                    entity.ArchivalGroupName = request.Deposit.ArchivalGroupName;
+                }
                 entity.LastModifiedBy = callerIdentity;
                 entity.LastModified = DateTime.UtcNow;
             }
