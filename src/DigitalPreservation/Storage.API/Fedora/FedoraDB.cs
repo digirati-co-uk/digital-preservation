@@ -42,11 +42,15 @@ public class FedoraDB
             if (searchTypeIds.HasText())
             {
                 Available = true;
+                // end_time: Fedora keeps a deleted child's containment row, ended, for its history. Its
+                // own listing (ldp:contains) skips those, and so must this one; the search-index join
+                // alone isn't enough when that index is stale, as after a rollback (#574).
                 containmentQuery =
                     " select containment.fedora_id, created, modified, content_size, mime_type, rdf_type_id " +
                     " from containment inner join simple_search on containment.fedora_id=simple_search.fedora_id " +
                     " left join search_resource_rdf_type on simple_search.id=search_resource_rdf_type.resource_id " +
-                    " where containment.parent=@parent and rdf_type_id in " + searchTypeIds + " " +
+                    " where containment.parent=@parent and containment.end_time is null " +
+                    " and rdf_type_id in " + searchTypeIds + " " +
                     " order by containment.fedora_id ";
             }
         }
