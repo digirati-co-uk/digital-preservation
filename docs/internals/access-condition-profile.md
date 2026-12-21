@@ -212,6 +212,10 @@ lists every problem found:
 The detail is on the documentation site and in
 [effective-metadata-inheritance.md](../effective-metadata-inheritance.md); in brief:
 
+[`src/access-conditions/access_conditions.py`](../../src/access-conditions/README.md) does the same for one
+div, from its two choices, as one short Python function with no packages: for experimenting, and for
+anyone writing these elements outside the platform (Goobi, say).
+
 - The chosen statement is written as `mods:accessCondition type="{statements.type}"`, inherited down
   the tree exactly like the restriction (including a file's fallback to its logical range).
 - The UI shows a statement dropdown, grouped by category, **in place of** the rights statement
