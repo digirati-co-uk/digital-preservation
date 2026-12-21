@@ -54,15 +54,11 @@ public class IdentityService(
                 
             }
 
-            var message =
-                $"Identity Service returned {response.StatusCode} for {schema}={q}, {response.ReasonPhrase ?? "(no reason given)"}";
-            logger.LogError(message);
-            var errorCode = ErrorCodes.GetErrorCode((int?)response.StatusCode);
-            return Result.FailNotNull<IdentityRecord>(errorCode, message);
+            return NotAnswered(response, $"{schema}={q}");
         }
         catch (Exception e)
         {
-            return Result.FailNotNull<IdentityRecord>(ErrorCodes.UnknownError, e.Message);
+            return Failed(e, $"{schema}={q}", cancellationToken);
         }
     }
 
@@ -84,14 +80,56 @@ public class IdentityService(
                 
             }
 
-            var errorCode = ErrorCodes.GetErrorCode((int?)response.StatusCode);
-            return Result.FailNotNull<IdentityRecord>(errorCode, 
-                $"Identity Service returned {response.StatusCode} for id={pid}, {response.ReasonPhrase ?? "(no reason given)"}");
+            return NotAnswered(response, $"id={pid}");
         }
         catch (Exception e)
         {
-            return Result.FailNotNull<IdentityRecord>(ErrorCodes.UnknownError, e.Message);
+            return Failed(e, $"id={pid}", cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// A response that isn't a success. A 404 is the ordinary answer for a value that isn't of that kind
+    /// (a search tries a PID, then a CatIRN), so it's logged quietly. A 5xx means the identity service
+    /// couldn't answer, and is reported as UpstreamUnavailable, so a caller doesn't take it for "no such
+    /// identifier" (issue #589).
+    /// </summary>
+    private Result<IdentityRecord> NotAnswered(HttpResponseMessage response, string what)
+    {
+        var status = (int)response.StatusCode;
+        var message = $"Identity Service returned {response.StatusCode} for {what}, {response.ReasonPhrase ?? "(no reason given)"}";
+        if (status == 404)
+        {
+            logger.LogInformation("{Message}", message);
+            return Result.FailNotNull<IdentityRecord>(ErrorCodes.NotFound, message);
+        }
+        logger.LogWarning("{Message}", message);
+        var errorCode = status >= 500 ? ErrorCodes.UpstreamUnavailable : ErrorCodes.GetErrorCode(status);
+        return Result.FailNotNull<IdentityRecord>(errorCode, message);
+    }
+
+    /// <summary>
+    /// A call that threw. A timeout (HttpClient's, not the caller's cancellation) or a connection
+    /// failure means the identity service didn't answer: logged, and reported as UpstreamUnavailable
+    /// (issue #589, where a 5-second timeout on a PID lookup was swallowed, and the search showed
+    /// "0 results").
+    /// </summary>
+    private Result<IdentityRecord> Failed(Exception e, string what, CancellationToken cancellationToken)
+    {
+        if (e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            var timedOut = $"Identity Service didn't answer {what} within {identityOptions.TimeoutMs} ms";
+            logger.LogWarning("{Message}", timedOut);
+            return Result.FailNotNull<IdentityRecord>(ErrorCodes.UpstreamUnavailable, timedOut);
+        }
+        if (e is HttpRequestException)
+        {
+            var unreachable = $"Identity Service couldn't be reached for {what}: {e.Message}";
+            logger.LogWarning(e, "{Message}", unreachable);
+            return Result.FailNotNull<IdentityRecord>(ErrorCodes.UpstreamUnavailable, unreachable);
+        }
+        logger.LogError(e, "Identity Service call for {What} failed", what);
+        return Result.FailNotNull<IdentityRecord>(ErrorCodes.UnknownError, e.Message);
     }
 
     private IdentityRecord Mutate(IdentityRecord identityFromService)

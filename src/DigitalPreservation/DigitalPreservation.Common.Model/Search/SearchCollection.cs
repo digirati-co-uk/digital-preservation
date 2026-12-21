@@ -14,6 +14,12 @@ public  class SearchCollection
 
     public Identifier? Identifier { get; set; }
 
+    /// <summary>
+    /// Why the identifier search couldn't give an answer, when the identity service didn't respond;
+    /// null when it answered, with or without a match (issue #589).
+    /// </summary>
+    public string? IdentifierError { get; set; }
+
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public SearchType? SearchType { get; set; }
 }

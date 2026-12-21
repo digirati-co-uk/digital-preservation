@@ -74,4 +74,64 @@ public class SearchRequestHandlerTests(DatabaseFixture fixture)
         var json = System.Text.Json.JsonSerializer.Serialize(result.Value, webOptions);
         json.Should().Contain("\"searchType\":\"Deposits\"");
     }
+
+    // Issue #589: a slow or unavailable identity service must not look like "no results".
+    private static IIdentityService IdentityAnswering(Result<IdentityRecord> byPid, Result<IdentityRecord> byCatIrn)
+    {
+        var service = A.Fake<IIdentityService>();
+        A.CallTo(() => service.GetIdentityBySchema(A<SchemaAndValue>._, A<CancellationToken>._)).Returns(Task.FromResult(byPid));
+        A.CallTo(() => service.GetIdentityByCatIrn(A<string>._, A<CancellationToken>._)).Returns(Task.FromResult(byCatIrn));
+        return service;
+    }
+
+    private static Result<IdentityRecord> NotFound() => Result.FailNotNull<IdentityRecord>(ErrorCodes.NotFound, "not found");
+    private static Result<IdentityRecord> TimedOut() =>
+        Result.FailNotNull<IdentityRecord>(ErrorCodes.UpstreamUnavailable, "Identity Service didn't answer id=pdc7mlqc within 5000 ms");
+
+    private async Task<SearchCollection> Search(IIdentityService identity, string text = "pdc7mlqc")
+    {
+        await using var context = fixture.CreateNewPreservationContext();
+        var result = await new SearchRequestHandler(StorageApiClient(), context, identity, Mutator())
+            .Handle(new SearchRequest(text), CancellationToken.None);
+        result.Success.Should().BeTrue();
+        return result.Value!;
+    }
+
+    [Fact]
+    public async Task A_PID_Lookup_That_Times_Out_Is_Reported_Not_Shown_As_No_Results()
+    {
+        var identity = IdentityAnswering(TimedOut(), NotFound());
+
+        var found = await Search(identity);
+
+        found.Identifier.Should().BeNull();
+        found.IdentifierError.Should().Be("Identity Service didn't answer id=pdc7mlqc within 5000 ms");
+        A.CallTo(() => identity.GetIdentityByCatIrn("pdc7mlqc", A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly(); // the text could still be a CatIRN
+    }
+
+    [Fact]
+    public async Task Nothing_Found_Anywhere_Is_No_Results_With_No_Error()
+    {
+        var found = await Search(IdentityAnswering(NotFound(), NotFound()), "not-an-identifier");
+
+        found.Identifier.Should().BeNull();
+        found.IdentifierError.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_CatIrn_Match_Is_Found_Even_When_The_PID_Lookup_Failed()
+    {
+        var record = new IdentityRecord
+        {
+            Id = "pdc7mlqc",
+            CatIrn = "1000008",
+            RepositoryUri = new Uri("https://storage.test/repository/cc/pdc7mlqc")
+        };
+
+        var found = await Search(IdentityAnswering(TimedOut(), Result.OkNotNull(record)), "1000008");
+
+        found.Identifier.Should().NotBeNull();
+        found.IdentifierError.Should().BeNull();
+    }
 }
