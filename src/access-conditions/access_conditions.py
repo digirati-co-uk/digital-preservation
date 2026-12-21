@@ -18,12 +18,16 @@ re-implemented elsewhere, for example in Goobi. It needs only Python 3.8 or late
 By default it reads leeds.json from beside this script, or else from the Preservation API's
 AccessConditionProfiles folder in this repository. Use --profile to read another.
 
-Two things it leaves out:
+Three things it leaves out:
 - Inheritance. A div that sets neither choice inherits both from its nearest ancestor that does.
   A div that sets only one takes the other from its ancestors, and its tier comes from the two
   together. Pass this script the values in effect for the div, its own or inherited.
 - IIIF. The statement's public text (requiredStatement) goes only into the IIIF Manifest, never
   into METS.
+- Several levels on one div. The platform accepts more than one restriction level on a div, for
+  third-party or legacy METS, and keeps the most restrictive tier they give (the one latest in the
+  tier's list of values). This script takes one level, which is all Goobi writes; a port that
+  reads other METS needs the rest of the rule.
 """
 import argparse
 import json
