@@ -115,6 +115,7 @@ public class PatchDepositHandlerTests(DatabaseFixture fixture)
     [Theory]
     [InlineData(DepositStates.New, false)]
     [InlineData(DepositStates.Error, false)]
+    // Nothing reactivates a preserved Deposit, so this one can't happen in practice: a guard.
     [InlineData(DepositStates.Preserved, true)]
     public async Task Archiving_Is_Refused_Unless_The_Deposit_Is_Preserved_And_Inactive(string status, bool active)
     {
@@ -177,5 +178,26 @@ public class PatchDepositHandlerTests(DatabaseFixture fixture)
         result.ErrorMessage.Should().Contain("An Active Deposit already exists");
         await using var check = fixture.CreateNewPreservationContext();
         check.Deposits.Single(d => d.MintedId == deposit.MintedId).ArchivalGroupPathUnderRoot.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task An_Archived_Deposit_Can_Still_Have_Its_Text_Edited()
+    {
+        await using var context = fixture.CreateNewPreservationContext();
+        var archivedOn = DateTime.UtcNow.AddDays(-1);
+        var deposit = await SeedDeposit(context, lockedBy: null, DepositStates.Archived, archived: archivedOn);
+        var request = PatchRequest(deposit.MintedId);   // sends `archived` back, as the UI does
+        request.SubmissionText = "Edited after archiving";
+
+        var result = await Handler(context, A.Fake<IStorageApiClient>()).Handle(
+            new PatchDeposit(request, CallerPrincipal(OtherCaller)), CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        await using var check = fixture.CreateNewPreservationContext();
+        var stored = check.Deposits.Single(d => d.MintedId == deposit.MintedId);
+        stored.SubmissionText.Should().Be("Edited after archiving");
+        stored.Status.Should().Be(DepositStates.Archived);
+        stored.Archived.Should().BeCloseTo(archivedOn, TimeSpan.FromSeconds(1));
+        stored.LastModifiedBy.Should().Be(OtherCaller);
     }
 }
