@@ -282,17 +282,19 @@ This is the plan for taking steps 1 to 3 of #439 from dev to test and production
 
 ### What changes, and where it is now
 
-Status as of 10 December 2026:
+Status as of 21 December 2026:
 
 | Change | What it does | Restarts | Dev | Test | Production |
 |---|---|---|---|---|---|
 | **A.** preservation-ops #85, `support` | Task-retirement alert to Slack, and a 14-day retirement notice (account-wide) | Nothing | Not applied (one stack for the whole account) | | |
 | **B.** preservation-ops #85, per environment | The four `{env}-fedora-*` alarms | Nothing | ✅ applied | – | – |
-| **C.** preservation-ops #89 + #92 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names | **Fedora** | ✅ applied and tested (#92 merged 2 Dec) | – (task definition `dlip-pres-test-fedora:5`) | – (`dlip-pres-prod-fedora:6`) |
-| **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0`: the release brings 46 commits and 2 migrations | – runs an image from 27 October (about `v1.3.4`): the release brings all of `v1.4.0` as well, and **6 migrations**. This is the first full release to production since October |
+| **C.** preservation-ops #89 + #92 + #102 | Fedora: one task at a time (#441), the S3 timeout (#442), INFO logging (#448), a bootstrap that logs property names (#102 gives test and production that bootstrap image) | **Fedora** | ✅ applied and tested (#92 merged 2 Dec; #102, test and production only, merged 17 Dec) | – (task definition `dlip-pres-test-fedora:5`, the old bootstrap image) | – (`dlip-pres-prod-fedora:6`, the old bootstrap image) |
+| **D.** A release from `main` that includes #505 | **Not just #505:** every service `deploy.yml` deploys, carrying everything merged since each environment's current version. #505 adds the commit record and reconciler (#444), the outcome check (#459) and one active job per group (#460) | **All seven services** (see D) | ✅ `main` deployed and tested (30 Nov) | – runs `v1.4.0` (since 26 Nov): the release brings 189 commits from 54 pull requests (21 Dec), and **5 migrations** | – runs `v1.4.0` (since 7 Dec), the same as test, so the release brings the same |
 | **E.** preservation-ops #94 | The Storage API and importer reach Fedora through an internal load balancer, over HTTP (#440, decision D3) | **Fedora, the Storage API and the importer** | ✅ applied and tested, 8 Dec (results on #440) | – | – |
 | **F.** Fedora 7.1.0 (#452, decision D5). Dev: uol-dlip/preservation-ops#96, then #97 | Fedora's image moves to `7.1.0-tomcat10`, with the S3 acquisition timeout. Its database is migrated, and can't go back without the copy | **Fedora** | ✅ **On 7.1.0 since 10 Dec, 16:14 UTC** (preservation-ops#97; 7.0.0 from 13:46 that day). Every gate passes, and the whole rollback rehearsal passed again from 7.1.0 on 14 Dec (R8). Metrics through preservation-ops#99. Results on #452 | – (6.5.1) | – (6.5.1) |
-| digital-preservation #516 | Runbook corrections | Nothing | Documentation | | |
+| preservation-ops #98 | A switch for Fedora's session timeout, raised for reindexing after a rollback (F) | **Fedora**, when switched | ✅ applied (dev only) | – (needed before F) | – (needed before F) |
+| preservation-ops #100 | Two concurrent import jobs, each admitted against a Fedora staging budget (#446, #461). The code is in D; this turns it on | **The importer** | ✅ applied, tested 16 Dec (#446, #461) | – (only after F, on 7.1.0) | – (only after F, on 7.1.0) |
+| digital-preservation #516 | Runbook corrections | Nothing | Documentation (merged 2 Dec) | | |
 
 ### Before any window
 
@@ -324,8 +326,8 @@ Status as of 10 December 2026:
 
 | Before | What must be true |
 |---|---|
-| **Test** | Dev testing is recorded on #441, #442, #444, #447, #448, #459 and #460 (done 1 to 2 Dec). #92 is merged (done 2 Dec). #516 is reviewed. This plan is agreed |
-| **Production** | On test: C's required forced restart (C, step 6) showed one Fedora at a time, the bootstrap logs the S3 timeout, Fedora logs at INFO, a small and a large import complete, and test has run for **a week** with no alarms besides the expected ones. A week probably includes one real AWS task retirement, the event this work is for. **For D, also:** #491 (the release gate for #434's access conditions) is cleared, and D's pre-checks have been run on **production's** databases |
+| **Test** | Dev testing is recorded on #441, #442, #444, #447, #448, #459 and #460 (done 1 to 2 Dec). #92 is merged (done 2 Dec). #516 is merged (done 2 Dec). This plan is agreed |
+| **Production** | On test: C's required forced restart (C, step 6) showed one Fedora at a time, the bootstrap logs the S3 timeout, Fedora logs at INFO, a small and a large import complete, and test has run for **a week** with no alarms besides the expected ones. A week probably includes one real AWS task retirement, the event this work is for. **For D, also:** #491 (the release gate for #434's access conditions) is cleared, and D's pre-checks have been run on **production's** databases. **Check #491:** production has run `v1.4.0`, which includes #434, since 7 December |
 
 ### A. The retirement alert (once, account-wide)
 
@@ -381,17 +383,21 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 
 ### D. A release that includes #505 (per environment)
 
-**D is a full release, not a two-service change.** `deploy.yml` deploys **seven** services: the Storage API, the importer, the Preservation API, the Preservation UI, the IIIF builder, the Pipeline API and the deposit archiver. A release from `main` carries everything merged since each environment's version, not only #505. Since `v1.4.0`, that's 46 commits, including:
+**D is a full release, not a two-service change.** `deploy.yml` deploys **seven** services: the Storage API, the importer, the Preservation API, the Preservation UI, the IIIF builder, the Pipeline API and the deposit archiver. A release from `main` carries everything merged since each environment's version, not only #505. Since `v1.4.0`, that's 189 commits from 54 pull requests (as of 21 December), including:
+- #505 itself;
+- infected files refused at import and acknowledged on the deposit (#551, #555);
+- concurrent imports within a staging budget (#446, #461, #569). **Off by default:** `MaxConcurrentJobs` stays 1 until preservation-ops #100's equivalent is applied, after F;
+- clearer import failures (#578), folder listings and search that skip deleted items (#575), and folder deletes without purge reported correctly (#581);
 - the IIIF projection (#499, #503);
 - entered extents (#510);
 - the virus check change (#509), which can end a pipeline run `completedWithErrors`.
 
-**Test and production are different starting points:**
+**Test and production now start from the same place:** both have run `v1.4.0` since production was deployed on 7 December.
 
 | | Runs now | The release brings | Migrations it runs | Gate |
 |---|---|---|---|---|
-| **Test** | `v1.4.0` | 46 commits, including #505 | 2 (Storage API) | This plan agreed |
-| **Production** | An image from 27 October, about `v1.3.4` | All of `v1.4.0` too, including access conditions (#434) and downloads (#483) | **6** (3 Storage API, 3 Preservation API) | **#491** cleared (#434's release gate), plus the week on test |
+| **Test** | `v1.4.0`, since 26 November | 189 commits, including #505 | **5** (3 Storage API, 2 Preservation API) | This plan agreed |
+| **Production** | `v1.4.0`, since 7 December (deployed from the `v1.4.0` tag) | The same as test | The same **5** | The week on test, and #491 (#434's release gate). **Check #491:** production already runs `v1.4.0`, which includes #434 |
 
 **Can the old code run against each migration's schema?** This decides whether a rollback can leave a migration in place.
 
@@ -403,30 +409,26 @@ From `infrastructure/<env>/services`: `terraform plan -target=module.fedora_alar
 | Preservation | `SuppressSeedArchivalGroupEvent` | `v1.4.0` | Data only: sets `suppressed = true` on the seed event row (`id = -1`) | ✅ no schema change |
 | Preservation | `PipelineRunJobsOneActivePerDeposit` | `v1.4.0` | Unique partial index: one active pipeline run per deposit. **No clean-up step: if production already has duplicates, the migration fails and the Preservation API won't start** | ✅ once it's in place: a second active run for a deposit is refused (a 500 for the old code). **Run the pre-check below first** |
 | Preservation | `AddDownloadRequests` | `v1.4.0` | New table `download_requests` | ✅ ignores it |
-| Preservation | `AddInfectedToPipelineRunJobs` | #555, **only if it is merged before the release is cut** | Nullable column `pipeline_run_jobs.infected` (#551) | ✅ ignores it |
-| Preservation | `AddInfectedFileAcknowledgements` | #555, as above | New table `infected_file_acknowledgements` (#551) | ✅ ignores it. **But old code doesn't refuse infected files at all,** so a rollback takes the check away |
+| Preservation | `AddInfectedToPipelineRunJobs` | #555 (merged) | Nullable column `pipeline_run_jobs.infected` (#551) | ✅ ignores it |
+| Preservation | `AddInfectedFileAcknowledgements` | #555 (merged) | New table `infected_file_acknowledgements` (#551) | ✅ ignores it. **But old code doesn't refuse infected files at all,** so a rollback takes the check away |
+| Storage | `Add staging reservation to ImportJob` | #569 | Nullable columns `staging_reserved_at`, `staging_reserved_bytes`, `staging_waiting_since` (#461) | ✅ ignores them |
 
-**If the release includes #555, the counts above go up by two:** test runs 4 migrations (2 Storage API, 2 Preservation API) and production 8. Check the release's commits for it when the release is cut.
+**#555 and #569 are merged,** so the release runs all five migrations not marked `v1.4.0`. The `v1.4.0` rows have already run on test and production.
 
 So **rolling back leaves all of these migrations in place.** Don't run any `Down` migration without a specific reason.
 
 **Steps:**
 1. **Make the release:** tag `main` (for example `v1.5.0`). The build pushes every service's image, tagged with the commit SHA and the version.
-2. **Pre-checks on that environment's databases. Expect no rows from either:**
+2. **Pre-check on that environment's Storage API database. Expect no rows:**
    ```sql
-   -- Storage API: duplicates that #505's migration will end as completedWithErrors. Look at each one first.
+   -- Duplicates that #505's migration will end as completedWithErrors. Look at each one first.
    select archival_group, count(*), array_agg(id order by received) as job_ids
    from import_jobs where active group by archival_group having count(*) > 1;
-
-   -- Preservation API (production only: test already has this migration). Any rows will stop the migration.
-   select deposit, count(*) from pipeline_run_jobs
-   where status in ('waiting','processing','metadataCreated') group by deposit having count(*) > 1;
    ```
-3. **Keep the rollback images. On production, this is essential.**
-   - Every production image carries **only** the `production` tag, and each repository's lifecycle rule **expires untagged images 30 days after they were pushed**. The current production images were pushed on 27 October.
-   - So when the release takes the `production` tag, today's images become **untagged, and are already old enough to expire straight away**.
-   - **Before deploying, give each of the seven a second tag,** for example `rollback-production-2026-12`.
-   - On test, the current images keep their `1.4.0` tag, so nothing extra is needed.
+   (The Preservation API's one-active-pipeline-run index came with `v1.4.0`, so it is already in place on both environments.)
+3. **Know the rollback images: `1.4.0`, on both environments.**
+   - The images tagged `1.4.0` were built from the `v1.4.0` tag on 7 December, and are what production runs. They keep that tag when the release takes `production`, so the 30-day expiry of untagged images doesn't touch them.
+   - Test's running images were built from the same tag on 26 November, but carry only the `test` tag, so they become untagged and expire once the release takes it. That's fine: roll test back to `1.4.0` as well, the same code.
 4. **Make the importer and the pipeline idle** (see Before any window). This deployment restarts them **with the old code still running the import**, and the old code can't reconcile an import it kills.
 5. **Deploy** the release to the environment with `deploy.yml` (manual `workflow_dispatch`). The two APIs run their migrations at startup.
    - **The deposit archiver is a Lambda.** Re-tagging its image doesn't update it (see the caution in The deployment). Check whether the release changes it. If it does, update the Lambda's image as a separate step.
@@ -437,11 +439,11 @@ So **rolling back leaves all of these migrations in place.** Don't run any `Down
    - all seven services are running their new images;
    - the UI loads;
    - a small import and a small pipeline run complete;
-   - during the import's commit, `import_jobs.commit_started` and `commit_transaction` are set.
+   - during the import's commit, `import_jobs.commit_started` and `commit_transaction` are set;
+   - `import_jobs` has the `staging_reserved_at`, `staging_reserved_bytes` and `staging_waiting_since` columns, and jobs still run one at a time (`MaxConcurrentJobs` unset).
 
 **Rollback:** redeploy the previous images, all seven together:
-- **test:** `1.4.0`;
-- **production:** the `rollback-production-…` tag from step 3.
+- **test and production:** `1.4.0` (step 3).
 
 Use `deploy.yml`, or re-tag each image with the environment's name and force a new deployment of each service. Leave the migrations in place, as above.
 
