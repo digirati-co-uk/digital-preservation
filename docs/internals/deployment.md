@@ -673,7 +673,7 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
    where r.resource_id = s.id and s.fedora_id = d.fedora_id;
    delete from simple_search s using deleted_on_7x d where s.fedora_id = d.fedora_id;
    ```
-   **Check before committing:** no row of the list is left in `simple_search`, and none has a live `containment` row. On dev: 6 and 1 became 0 and 0. (#575, once released, already hides deleted but unpurged items from Browse; 7a is still needed for purged ones, and to keep the search index clean.)
+   **Check before committing:** no row of the list is left in `simple_search`, and none has a live `containment` row. On dev: 6 and 1 became 0 and 0. (#575, merged on 17 December and in the next release, hides deleted but unpurged items from Browse and search. 7a is still needed for purged ones, and to keep the search index clean.)
 8. **Put the session timeout back,** if staying on 6.5.1: apply again without `-var fedora_session_timeout_ms` (still with the 6.5.1 image). This restarts Fedora, so the importer stays at zero.
 9. **Scale the importer up, running one job at a time.** If the environment runs concurrent imports (`ImportJobs__MaxConcurrentJobs` above 1, #446), set it back to 1 first: the fix for deadlocks between concurrent commits under the same parent container (fcrepo#2383) is in 7.1.0, not 6.5.1. Then run the full e2e suite.
 
