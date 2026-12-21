@@ -579,6 +579,7 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
    - **Purged:** it can't be reindexed (`400`). Its `containment` row stays live, so Fedora still lists it.
    - **The UI:** both folders stay listed, because the Storage API's folder listing reads the search index (`simple_search`), which the restored copy still has and a reindex doesn't clear.
    - **Fixed by rollback step 7a:** 6 stale search-index rows and 1 live containment row became 0 and 0.
+   - **Not recorded:** what the purged path answered after 7a. See rollback step 7a's check (Brian, 21 Dec).
 
 **From the answers:**
 - **The rollback procedure** is written in below (Rollback).
@@ -648,7 +649,13 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
      ```sql
      select distinct archival_group from import_jobs where received >= '<the copy's time, UTC>';
      ```
-   - top-level resources created outside an import job since the copy (folders made through the API or the UI), from the `containment` table of **the renamed 7.x database** (`fedora_7x`), not `fedora`: after the rename, `fedora` is the 6.5.1 copy and doesn't know them. On dev on 14 Dec this found 44 groups and 1 folder.
+   - resources created outside an import job since the copy (folders made through the API or the UI), from the `containment` table of **the renamed 7.x database** (`fedora_7x`), not `fedora`: after the rename, `fedora` is the 6.5.1 copy and doesn't know them. On dev on 14 Dec this found 44 groups and 1 folder.
+     ```sql
+     select c.fedora_id from containment c
+     where c.start_time >= '<the copy's time, UTC>' and c.end_time is null
+     order by c.fedora_id;
+     ```
+     (Not yet run: `start_time` is fcrepo's column for when a containment began.) This also lists everything the import jobs wrote: drop the rows at or under a group on the first list. What's left is the containers made outside an import, **at any depth**, not only at the top: a folder made inside an existing folder (`bm-574/k01`) is listed as well as one made at the root (`bm-574`). Each container outside an Archival Group is its own OCFL object, so each needs its own reindex. (Dev's rehearsals only had a top-level one.)
    - **What was deleted or purged on 7.x since the copy:**
      - **deleted:** from the renamed 7.x database:
        ```sql
@@ -674,6 +681,8 @@ It answers three questions. Until it has, there is no rollback. **R1 to R7 ran o
    delete from simple_search s using deleted_on_7x d where s.fedora_id = d.fedora_id;
    ```
    **Check before committing:** no row of the list is left in `simple_search`, and none has a live `containment` row. On dev: 6 and 1 became 0 and 0. (#575, merged on 17 December and in the next release, hides deleted but unpurged items from Browse and search. 7a is still needed for purged ones, and to keep the search index clean.)
+
+   **Then `HEAD` each purged path, through Fedora.** On 7.x the purge freed the path (`404`). Ending its `containment` row probably leaves 6.5.1 answering `410` instead, with the path still reserved: R9 didn't record what it answered. If it's `410`, purge it again on 6.5.1 (`DELETE <path>/fcr:tombstone`, expecting `204`) and check it now answers `404`. **To check at the next rehearsal:** whether 6.5.1 answers `410`, and whether that purge works when the OCFL object is already gone. If it fails, record what Fedora says: that's to settle before production.
 8. **Put the session timeout back,** if staying on 6.5.1: apply again without `-var fedora_session_timeout_ms` (still with the 6.5.1 image). This restarts Fedora, so the importer stays at zero.
 9. **Scale the importer up, running one job at a time.** If the environment runs concurrent imports (`ImportJobs__MaxConcurrentJobs` above 1, #446), set it back to 1 first: the fix for deadlocks between concurrent commits under the same parent container (fcrepo#2383) is in 7.1.0, not 6.5.1. Then run the full e2e suite.
 
