@@ -1,3 +1,5 @@
+using DigitalPreservation.Core.Web;
+using DigitalPreservation.Common.Model;
 using System.Text.Encodings.Web;
 using DigitalPreservation.Common.Model.Transit;
 using DigitalPreservation.Common.Model.Transit.Extensions.Metadata;
@@ -20,6 +22,8 @@ public class DepositToolOutputController(
             return BadRequest();
 
         var depositResult = await preservationApiClient.GetDeposit(id, cancellationToken);
+        if (depositResult is { Success: false } && depositResult.ErrorCode != ErrorCodes.NotFound)
+            return ControllerX.GetProblemObjectResult(depositResult); // not "not found" (#560)
         if (!depositResult.Success || depositResult.Value?.Files == null)
             return NotFound();
 
