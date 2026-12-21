@@ -46,10 +46,9 @@ and memory are a small fraction of what it has. Nothing queues behind it.
 | **Between `PUT`s** | | | **266 s, 28% of the phase** | about 98 ms per file |
 
 - **Large files stream at about 65 MB/s each,** one at a time, while the importer uses a fifth of one CPU.
-  **What caps that rate wasn't measured.** The importer's low CPU shows it isn't busy, not that the relay
-  adds no time. The cap could be S3, the importer's network, the load-balancer hop, or Fedora's staging
-  disk. If it's S3 or Fedora, Fedora fetching the bytes gains nothing; if it's the importer's network or
-  the hop, fetching could be faster. Section 3 has the two timings that would settle it.
+  **That rate is S3's single-stream read.** Timed separately on 21 December (section 3), S3 alone gives the
+  same 62 to 82 MB/s, while Fedora takes the same file at about 550 MB/s. So it isn't the relay, the
+  load-balancer hop or Fedora's staging disk.
 - **28% of the phase is spent between `PUT`s:** the per-file metadata calls (reading back each binary's
   `fcr:metadata`, and the `PATCH` that names it). That's
   [#445](https://github.com/digirati-co-uk/digital-preservation/issues/445)'s territory, and Fedora
@@ -60,9 +59,10 @@ and memory are a small fraction of what it has. Nothing queues behind it.
 
 ## 2. The decision: stop at Stage 1
 
-**Fedora fetching the bytes would not make imports meaningfully faster.** Whatever caps each file's
-65 MB/s, streaming the large files took 576 s of a 51-minute import: even instant delivery would save under
-10 minutes, against 25 for the commit and about 10 to read the group back.
+**Fedora fetching the bytes would not make imports faster.** Each file's 65 MB/s is S3's single-stream
+read, and Fedora would read one stream per file too. And streaming the large files took only 576 s of a
+51-minute import: even instant delivery would save under 10 minutes, against 25 for the commit and about 10
+to read the group back.
 - **It would still be one S3 stream per file,** read with Java's plain `URL.openStream()`, which has no
   tuning and no timeout.
 - **It would only take away the importer's own CPU, memory and network,** which aren't constrained.
@@ -83,11 +83,18 @@ Measure again if any of these changes:
   below what a 2 vCPU Fargate task can move, but more jobs, or bigger tasks, could change that.
 - **A source that isn't S3,** where the importer's copy costs more than an S3 stream.
 
-**Two timings, if the question comes back** (no code needed). They say which leg caps a large file at
-about 65 MB/s:
-- **S3 alone:** from inside the importer's task, read one large deposit file to nowhere, timed
-  (for example `time aws s3 cp s3://<deposit>/big.mkv - > /dev/null`).
-- **Fedora alone:** `PUT` the same file from local disk straight into Fedora, in a transaction, timed.
+**What caps a large file, timed on 21 December** (#450). A one-off task with the importer's subnets,
+security groups and task role, on the 16 December import's largest file, `heic1502a.tif` (1.82 GB):
+
+| Leg | Times | Rate |
+|---|---|---|
+| The importer, 16 December (S3 to Fedora) | 26.9 s | 67.6 MB/s |
+| **S3 alone, one stream** (`aws s3api get-object`, as the importer reads) | 29.2, 22.2, 29.2 s | **62 to 82 MB/s** |
+| S3, parallel ranged reads (`aws s3 cp`) | 7.3 s | 250 MB/s |
+| **Fedora alone:** `PUT` from local disk with the `digest` header, through the internal load balancer, in a transaction (rolled back) | 3.3, 3.1, 3.3 s | **about 550 MB/s** |
+
+The cap is the single S3 stream. Parallel reads from S3 are what would speed large files up (below).
+One file was timed, and the single-stream reads varied by about 30%.
 
 fcrepo #2331, which Fedora fetching the bytes needs, shipped in 7.1.0, so it's already on dev. The
 deployed allow-list entry still couldn't match, so fetching wouldn't work without ops changes.
@@ -95,8 +102,11 @@ deployed allow-list entry still couldn't match, so fetching wouldn't work withou
 **What's more likely to help large imports:**
 - **[#445](https://github.com/digirati-co-uk/digital-preservation/issues/445):** fewer requests per binary,
   for the 28% spent between `PUT`s.
-- **Several `PUT`s at once within the transaction,** for the writing phase. It works whether the
-  importer sends the bytes or Fedora fetches them, and with #445 it's probably the bigger gain there.
+- **Parallel reads from S3,** which give about 250 MB/s against one stream's 65: either the importer
+  reading each large file in ranges (for example the SDK's multipart download feeding the `PUT`), or
+  **several `PUT`s at once within the transaction**, each its own stream. On the 16 December import, the
+  large files' 576 s would be about 150 s, saving roughly 7 of the 51 minutes. With #445, this is probably
+  the bigger gain for the writing phase.
 - **The commit, and reading a wide group back** (#244), which take far longer than writing.
 
 [RFC 010]: https://github.com/digirati-co-uk/digital-preservation-docs/blob/rfc/010-fedora-transaction-improvements/rfcs/010-fedora-transaction-improvements.md
