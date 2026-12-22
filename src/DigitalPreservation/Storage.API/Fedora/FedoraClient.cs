@@ -675,8 +675,9 @@ internal class FedoraClient(
 
         // The bytes are streamed through the importer, deliberately. Fedora could fetch them itself
         // (external content from a presigned URL, #450), but measured on a 38.7 GB import the
-        // importer isn't the constraint: 14% CPU, under 90 MB of memory, at the same ~65 MB/s per
-        // file a single S3 stream gives. See docs/internals/fedora-fetch-stage-1.md before changing it.
+        // importer isn't the constraint: 14% CPU, under 90 MB of memory. Each file's ~65 MB/s is S3's
+        // single-stream read, timed on its own on dev, and Fedora fetching would read one stream per
+        // file too. See docs/internals/fedora-fetch-stage-1.md before changing it.
         
         Stream putStream;
         try
