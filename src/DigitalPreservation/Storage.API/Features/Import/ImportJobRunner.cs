@@ -4,7 +4,7 @@ using DigitalPreservation.Utils;
 using MediatR;
 using Microsoft.Extensions.Options;
 using Storage.API.Features.Import.Requests;
-using Storage.API.Features.Repository.Requests;
+using Storage.API.Fedora;
 using Storage.API.Fedora.Model;
 
 namespace Storage.API.Features.Import;
@@ -18,6 +18,7 @@ namespace Storage.API.Features.Import;
 public class ImportJobRunner(
     ILogger<ImportJobRunner> logger,
     IMediator mediator,
+    IFedoraClient fedoraClient,
     IImportJobResultStore importJobResultStore,
     IServiceScopeFactory serviceScopeFactory,
     IOptions<ImportJobOptions> importJobOptions,
@@ -239,47 +240,86 @@ public class ImportJobRunner(
             return;
         }
 
-        logger.LogInformation("ImportJobRunner.Execute for {JobIdentifier} has returned, will try to obtain {PathUnderRoot} from Fedora.",
+        // Issue #515: this used to build the whole Archival Group (GetResourceFromFedora) only to read
+        // its version - every child's description, one at a time, which took 12 minutes for a
+        // 2,796-file group on dev, all after the data was safe and with the job still showing as
+        // running. Three small reads give the same answer, and the same checks that read implied:
+        // Fedora knows the path and it is an Archival Group; the head version, from the OCFL
+        // inventory (where that read's Version came from too); and Fedora's own version list
+        // reaching it (that read's Versions.Single, and #459's check that Fedora isn't behind S3).
+        logger.LogInformation("ImportJobRunner.Execute for {JobIdentifier} has returned, will read {PathUnderRoot}'s new version.",
             jobIdentifier, pathUnderRoot);
-        var agResult = await mediator.Send(new GetResourceFromFedora(pathUnderRoot), cancellationToken);
-        if (agResult.Success)
+        var typeResult = await fedoraClient.GetResourceType(pathUnderRoot);
+        if (typeResult.Failure)
         {
-            if (agResult.Value is ArchivalGroup ag)
-            {
-                jobResult.NewVersion = ag.Version!.OcflVersion;
-                logger.LogInformation("Import Job new version is {NewVersion} for {JobResultId}", jobResult.NewVersion, jobResult.Id);
+            logger.LogError("Unable to obtain saved Archival Group (maybe because of a failed create): {CodeAndMessage}", typeResult.CodeAndMessage());
+            RecordVersionCouldNotBeEstablished(jobResult, typeResult.CodeAndMessage());
+            return;
+        }
+        if (typeResult.Value != nameof(ArchivalGroup))
+        {
+            logger.LogError("Resource at {PathUnderRoot} is not an Archival Group: {Type}", pathUnderRoot, typeResult.Value);
+            RecordVersionCouldNotBeEstablished(jobResult, "the resource returned is not an Archival Group");
+            return;
+        }
 
-                // A version is recorded, but did the job's own work actually land? For an update,
-                // an unchanged version is as much "nothing committed" as a missing group would be -
-                // this is the same check issue #350's commit-outcome verification makes, applied
-                // here too so a job that reports success without this check ever running (the
-                // executor's own verification only runs when the monitor had to cancel the commit
-                // PUT) still gets caught if the version genuinely never moved. Gated to a job that
-                // itself reported Completed (issue #383 review point 4): ExecuteImportJobHandler's
-                // FailEarly returns a Result-level success (so RecordNewVersion still runs and still
-                // records NewVersion) even for a rolled-back failure, whose Status is already
-                // CompletedWithErrors - without this gate, every such failure also got a second,
-                // misleading "reported success, but..." error appended on top of its real one.
-                if (jobResult.Status == ImportJobStates.Completed
-                    && jobResult.SourceVersion.HasText() && jobResult.NewVersion == jobResult.SourceVersion)
-                {
-                    const string message = "Import job reported success, but the Archival Group's version did not change";
-                    logger.LogError("{Message}: {JobResultId}, version {Version}", message, jobResult.Id, jobResult.NewVersion);
-                    jobResult.Errors = [.. jobResult.Errors ?? [], new Error { Message = message }];
-                    jobResult.Status = ImportJobStates.CompletedWithErrors;
-                }
-            }
-            else
-            {
-                logger.LogError("Resource is not an Archival Group: {Resource}", agResult.Value);
-                RecordVersionCouldNotBeEstablished(jobResult, "the resource returned is not an Archival Group");
-            }
-        }
-        else
+        var versionResult = await fedoraClient.GetArchivalGroupVersion(pathUnderRoot);
+        if (versionResult is not { Success: true, Value.OcflVersion: not null })
         {
-            logger.LogError("Unable to obtain saved Archival Group (maybe because of a failed create): {CodeAndMessage}", agResult.CodeAndMessage());
-            RecordVersionCouldNotBeEstablished(jobResult, agResult.CodeAndMessage());
+            logger.LogError("Unable to read the OCFL version of {PathUnderRoot}: {CodeAndMessage}", pathUnderRoot, versionResult.CodeAndMessage());
+            RecordVersionCouldNotBeEstablished(jobResult, $"its OCFL version could not be read ({versionResult.CodeAndMessage()})");
+            return;
         }
+        jobResult.NewVersion = versionResult.Value.OcflVersion;
+        logger.LogInformation("Import Job new version is {NewVersion} for {JobResultId}", jobResult.NewVersion, jobResult.Id);
+
+        var fedoraBehind = await FedoraVersionDisagreement(pathUnderRoot, jobResult.NewVersion);
+        if (fedoraBehind != null)
+        {
+            logger.LogError("OCFL shows {NewVersion} for {PathUnderRoot}, but {Disagreement}", jobResult.NewVersion, pathUnderRoot, fedoraBehind);
+            RecordVersionCouldNotBeEstablished(jobResult, $"OCFL shows {jobResult.NewVersion}, but {fedoraBehind}");
+            return;
+        }
+
+        // A version is recorded, but did the job's own work actually land? For an update,
+        // an unchanged version is as much "nothing committed" as a missing group would be -
+        // this is the same check issue #350's commit-outcome verification makes, applied
+        // here too so a job that reports success without this check ever running (the
+        // executor's own verification only runs when the monitor had to cancel the commit
+        // PUT) still gets caught if the version genuinely never moved. Gated to a job that
+        // itself reported Completed (issue #383 review point 4): ExecuteImportJobHandler's
+        // FailEarly returns a Result-level success (so RecordNewVersion still runs and still
+        // records NewVersion) even for a rolled-back failure, whose Status is already
+        // CompletedWithErrors - without this gate, every such failure also got a second,
+        // misleading "reported success, but..." error appended on top of its real one.
+        if (jobResult.Status == ImportJobStates.Completed
+            && jobResult.SourceVersion.HasText() && jobResult.NewVersion == jobResult.SourceVersion)
+        {
+            const string message = "Import job reported success, but the Archival Group's version did not change";
+            logger.LogError("{Message}: {JobResultId}, version {Version}", message, jobResult.Id, jobResult.NewVersion);
+            jobResult.Errors = [.. jobResult.Errors ?? [], new Error { Message = message }];
+            jobResult.Status = ImportJobStates.CompletedWithErrors;
+        }
+    }
+
+    /// <summary>
+    /// Null when Fedora's own version list reaches <paramref name="ocflVersion"/>, otherwise what differs.
+    /// They disagree when Fedora died between OCFL committing a version and its own database
+    /// committing (issue #459). The full read this replaced (#515) failed in that state too, since it
+    /// looked the OCFL version up in Fedora's list.
+    /// </summary>
+    private async Task<string?> FedoraVersionDisagreement(string pathUnderRoot, string ocflVersion)
+    {
+        if (!CommitOutcomeVerifier.TryParseVersionNumber(ocflVersion, out var ocflVersionNumber))
+        {
+            return $"its version {ocflVersion} can't be compared with Fedora's";
+        }
+        var fedoraVersions = await fedoraClient.GetFedoraVersionCount(pathUnderRoot);
+        if (fedoraVersions.Failure)
+        {
+            return $"Fedora's versions couldn't be read ({fedoraVersions.CodeAndMessage()})";
+        }
+        return fedoraVersions.Value == ocflVersionNumber ? null : $"Fedora lists {fedoraVersions.Value} version(s)";
     }
 
     /// <summary>

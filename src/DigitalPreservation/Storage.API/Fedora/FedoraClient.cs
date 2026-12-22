@@ -298,6 +298,46 @@ internal class FedoraClient(
             $"Cannot create Archival Group {pathUnderFedoraRoot} - {info.ErrorMessage}");
     }
 
+    public async Task<Result<ObjectVersion?>> GetArchivalGroupVersionForImportJob(string pathUnderFedoraRoot, Transaction? transaction = null)
+    {
+        var info = await GetResourceType(pathUnderFedoraRoot, transaction);
+        if (info is { Success: true, Value: nameof(ArchivalGroup) })
+        {
+            // As GetPopulatedArchivalGroup, up to the point where it builds every child: read outside
+            // the caller's transaction, and Fedora's versions must match OCFL's.
+            var uri = converters.GetFedoraUri(pathUnderFedoraRoot);
+            var versions = await GetFedoraVersions(uri);
+            if (versions == null)
+            {
+                return Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"No versions found for {uri}");
+            }
+            var storageMap = await GetCacheableStorageMap(uri, null, true);
+            try
+            {
+                MergeVersions(versions, storageMap.AllVersions);
+            }
+            catch (InvalidOperationException e)
+            {
+                return Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"{uri}: {e.Message}");
+            }
+            var current = versions.SingleOrDefault(v => v.OcflVersion == storageMap.Version.OcflVersion);
+            return current == null
+                ? Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"Fedora doesn't list OCFL's version {storageMap.Version.OcflVersion} of {uri}")
+                : Result.Ok<ObjectVersion?>(current);
+        }
+        if (info.ErrorCode == ErrorCodes.NotFound)
+        {
+            var validateResult = await ContainerCanBeCreatedAtPath(pathUnderFedoraRoot, false, transaction);
+            if (validateResult.Failure)
+            {
+                return Result.Cast<Container?, ObjectVersion?>(validateResult);
+            }
+            return Result.Ok<ObjectVersion>(null);
+        }
+        return Result.Fail<ObjectVersion?>(info.ErrorCode ?? ErrorCodes.UnknownError,
+            $"Cannot create Archival Group {pathUnderFedoraRoot} - {info.ErrorMessage}");
+    }
+
     /// <summary>
     /// Walk up the Uri of a resource until we get to an ArchivalGroup or to the Fedora root
     /// </summary>

@@ -10,6 +10,8 @@ using Microsoft.Extensions.Options;
 using Storage.API.Features.Import;
 using Storage.API.Features.Import.Requests;
 using Storage.API.Features.Repository.Requests;
+using Storage.API.Fedora;
+using Storage.API.Fedora.Model;
 
 namespace Storage.API.Tests.Features.Import;
 
@@ -29,7 +31,7 @@ public class ImportJobRunnerTests
     public async Task A_Job_Refused_By_Validation_Is_Saved_Inactive_Without_Asking_Fedora_For_The_Refused_Path()
     {
         // A job stored before the path rule existed: the executor now refuses it (CompletedWithErrors)
-        // and the runner must not then hand the same refused path to GetResourceFromFedora, which throws.
+        // and the runner must not then ask Fedora about the same refused path, which throws.
         var mediator = A.Fake<IMediator>();
         var store = Store(BadGroup);
         A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
@@ -38,12 +40,13 @@ public class ImportJobRunnerTests
                 Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = BadGroup,
                 Status = ImportJobStates.CompletedWithErrors
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
             .Throws(new ArgumentException("would have thrown on the path"));
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(fedora).MustNotHaveHappened();
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r => r.Status == ImportJobStates.CompletedWithErrors),
                 A<CancellationToken>._))
@@ -81,10 +84,11 @@ public class ImportJobRunnerTests
                 Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
                 Status = ImportJobStates.Completed
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
             .Throws(new HttpRequestException("fedora away"));
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId, A<ImportJobResult>._, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
@@ -108,14 +112,9 @@ public class ImportJobRunnerTests
                 Status = ImportJobStates.Completed,
                 SourceVersion = "v1"
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
-            .Returns(Result.OkNotNull<PreservedResource?>(new ArchivalGroup
-            {
-                Id = GoodGroup,
-                Version = new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }
-            }));
+        var fedora = FedoraWithGroupAt("v1", fedoraVersionCount: 1);
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
@@ -147,14 +146,9 @@ public class ImportJobRunnerTests
                 SourceVersion = "v1",
                 Errors = [new Error { Message = "(TX) Fedora transaction commit returned HTTP status 409 (Conflict)" }]
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
-            .Returns(Result.OkNotNull<PreservedResource?>(new ArchivalGroup
-            {
-                Id = GoodGroup,
-                Version = new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }
-            }));
+        var fedora = FedoraWithGroupAt("v1", fedoraVersionCount: 1);
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
@@ -183,10 +177,11 @@ public class ImportJobRunnerTests
                 SourceVersion = null,
                 Errors = [new Error { Message = "Conflict: PUT cc/thing/objects/a.tif failed; Checksum mismatch" }]
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
-            .Returns(Result.Fail<PreservedResource>(ErrorCodes.NotFound, ""));
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
+            .Returns(Result.Fail<string?>(ErrorCodes.NotFound, ""));
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
@@ -213,10 +208,11 @@ public class ImportJobRunnerTests
                 Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
                 Status = ImportJobStates.Completed
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
-            .Returns(Result.Fail<PreservedResource>(ErrorCodes.NotFound, ""));
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
+            .Returns(Result.Fail<string?>(ErrorCodes.NotFound, ""));
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
@@ -243,14 +239,9 @@ public class ImportJobRunnerTests
                 Status = ImportJobStates.Completed,
                 SourceVersion = null
             }));
-        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._))
-            .Returns(Result.OkNotNull<PreservedResource?>(new ArchivalGroup
-            {
-                Id = GoodGroup,
-                Version = new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }
-            }));
+        var fedora = FedoraWithGroupAt("v1", fedoraVersionCount: 1);
 
-        await Runner(mediator, store).Execute(JobId, TestContext.Current.CancellationToken);
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
 
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r => r.Status == ImportJobStates.Completed),
@@ -334,12 +325,117 @@ public class ImportJobRunnerTests
         A.CallTo(() => store.TryAdmit(JobId, 5_000 + 64 * 1024, null, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
     }
 
+    /// <summary>
+    /// Issue #515: the new version comes from three small reads, never from building the whole
+    /// Archival Group, which took 12 minutes for a 2,796-file group on dev.
+    /// </summary>
+    [Fact]
+    public async Task A_Successful_Job_Records_Its_New_Version_Without_Building_The_Whole_Group()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.Completed,
+                SourceVersion = "v1"
+            }));
+        var fedora = FedoraWithGroupAt("v2", fedoraVersionCount: 2);
+
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => mediator.Send(A<GetResourceFromFedora>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => fedora.GetResource(A<string?>._, A<Transaction?>._, A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.Completed
+                    && r.NewVersion == "v2"
+                    && (r.Errors == null || r.Errors.Length == 0)),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    /// Issues #515 and #459: OCFL has the new version but Fedora's own version list doesn't reach
+    /// it - Fedora died between OCFL committing and its database committing. The full read this
+    /// replaced failed in that state; the job must still not stand as a plain success.
+    /// </summary>
+    [Fact]
+    public async Task A_Successful_Job_Whose_Fedora_Versions_Lag_The_OCFL_Version_Is_Recorded_As_An_Error()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.Completed,
+                SourceVersion = "v1"
+            }));
+        var fedora = FedoraWithGroupAt("v2", fedoraVersionCount: 1);
+
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.CompletedWithErrors
+                    && r.Errors != null
+                    && r.Errors.Any(e => e.Message!.Contains("could not be established")
+                                         && e.Message!.Contains("Fedora lists 1 version(s)"))),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task A_Successful_Job_Whose_Path_Is_Not_An_Archival_Group_Is_Recorded_As_An_Error()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.Completed
+            }));
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
+            .Returns(Result.Ok<string?>(nameof(Container)));
+
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => fedora.GetArchivalGroupVersion(A<string?>._, A<Transaction?>._)).MustNotHaveHappened();
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.CompletedWithErrors
+                    && r.Errors != null
+                    && r.Errors.Any(e => e.Message!.Contains("not an Archival Group"))),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>A Fedora that knows the group as an Archival Group, at <paramref name="ocflVersion"/> in OCFL.</summary>
+    private static IFedoraClient FedoraWithGroupAt(string ocflVersion, int fedoraVersionCount)
+    {
+        var fedora = A.Fake<IFedoraClient>();
+        A.CallTo(() => fedora.GetResourceType(A<string?>._, A<Transaction?>._))
+            .Returns(Result.Ok<string?>(nameof(ArchivalGroup)));
+        A.CallTo(() => fedora.GetArchivalGroupVersion(A<string?>._, A<Transaction?>._))
+            .Returns(Result.OkNotNull(new ObjectVersion { OcflVersion = ocflVersion, MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
+        A.CallTo(() => fedora.GetFedoraVersionCount(A<string?>._))
+            .Returns(Result.OkNotNull(fedoraVersionCount));
+        return fedora;
+    }
+
     private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store) =>
-        Runner(mediator, store, A.Fake<IImportJobQueue>(), DefaultImportJobOptions);
+        Runner(mediator, store, A.Fake<IFedoraClient>());
+
+    private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store, IFedoraClient fedora) =>
+        Runner(mediator, store, A.Fake<IImportJobQueue>(), DefaultImportJobOptions, fedora);
 
     private static ImportJobRunner Runner(IMediator mediator, IImportJobResultStore store, IImportJobQueue queue,
-        IOptions<ImportJobOptions> options) =>
-        new(NullLogger<ImportJobRunner>.Instance, mediator, store, ScopeFactoryFor(store), options, queue);
+        IOptions<ImportJobOptions> options, IFedoraClient? fedora = null) =>
+        new(NullLogger<ImportJobRunner>.Instance, mediator, fedora ?? A.Fake<IFedoraClient>(), store, ScopeFactoryFor(store), options, queue);
 
     private static IImportJobResultStore Store(Uri archivalGroup, ImportJob? importJob = null)
     {
