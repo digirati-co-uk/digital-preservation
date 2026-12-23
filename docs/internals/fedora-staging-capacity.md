@@ -50,8 +50,16 @@ log alongside the disk:
 | 17:30:07 | The commit returns, after 1,546 s | 0 |
 
 **Staging is freed partway through the commit,** once the content is uploaded. The rest of the
-commit, 16 minutes here, is index work in the database and uses no disk. A reservation held until
-the job ends is therefore cautious, not wrong.
+commit, 16 minutes here, uses no staging disk. A reservation held until the job ends is therefore
+cautious, not wrong.
+
+That remaining time isn't database work, as this page first said.
+[RFC 012](https://github.com/digirati-co-uk/digital-preservation-docs/blob/main/rfcs/012-fedora-commit-time.md)
+found it is mostly two things, and that both grow with the square of the group's file count:
+- **The "final storage steps",** before Fedora's database commits: fcrepo-storage-ocfl's
+  `moveStagedHeadersToCache()` asks ocfl-java for the whole object once for each changed resource.
+- **Building events** after the database commits: `EventAccumulatorImpl.emitEvents()` loads each
+  changed resource, although nothing in our Fedora listens (`fcrepo.jms.enabled=false`).
 
 ### Staging is cleaned up however a transaction ends
 
