@@ -60,7 +60,7 @@
     var faqActive = faqHasRec ? "active" : "";
 
 
-    var hideIdentCount = !(@results?.DepositSearch?.Total is null && @results?.FedoraSearch?.Total is null && @results?.Identifier is null);
+    var showCounts = SearchModel.ShowCounts(results);
     var identNoMatchCount = results?.IdentifierError != null ? "?" : "0";
     var identCount = results?.Identifier != null ? "1" : identNoMatchCount;
     var desCount = results?.DepositSearch?.Total?.ToString() ?? "0";
@@ -75,19 +75,19 @@
                 <button class="nav-link @fedActive" id="fedora-tab-btn" data-bs-toggle="tab" data-bs-target="#fedora-tab"
                         type="button" role="tab" aria-controls="fedora-tab"
                         aria-selected="@fedHasRecs">
-                    Fedora <sub>@(hideIdentCount? fedCount : "")</sub>
+                    Fedora <sub>@(showCounts ? fedCount : "")</sub>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link @depActive" id="deposit-tab-btn" data-bs-toggle="tab" data-bs-target="#deposit-tab"
                         type="button" role="tab" aria-controls="deposit-tab" aria-selected="@depHasRecs">
-                    Deposit <sub>@(hideIdentCount? desCount : "")</sub>
+                    Deposit <sub>@(showCounts ? desCount : "")</sub>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
                 <button class="nav-link @identActive" id="contact-tab-btn" data-bs-toggle="tab" data-bs-target="#identifier-tab"
                         type="button" role="tab" aria-controls="identifier-tab" aria-selected="@identHasRec">
-                    Identifier <sub>@(hideIdentCount? identCount : "")</sub>
+                    Identifier <sub>@(showCounts ? identCount : "")</sub>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
