@@ -86,7 +86,11 @@ public class ExecuteImportJobHandler(
             var validationResult = await fedoraClient.GetArchivalGroupVersionForImportJob(archivalGroupPathUnderRoot, transaction);
             if (validationResult.Failure)
             {
-                return await FailEarly("Failed to retrieve Archival Group for " + archivalGroupPathUnderRoot, validationResult.ErrorCode);
+                // The reason goes in the text: it's all FailEarly logs, and when Fedora and OCFL disagree
+                // it's what says the group needs repair (#459).
+                return await FailEarly(
+                    $"Failed to retrieve Archival Group for {archivalGroupPathUnderRoot}, message: {validationResult.CodeAndMessage()}",
+                    validationResult.ErrorCode);
             }
 
             var existingVersion = validationResult.Value;

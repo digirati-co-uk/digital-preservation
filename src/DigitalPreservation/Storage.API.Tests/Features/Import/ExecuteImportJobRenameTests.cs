@@ -119,6 +119,25 @@ public class ExecuteImportJobRenameTests
         A.CallTo(() => fedoraClient.GetResource(A<string?>._, A<Transaction?>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
 
+    /// <summary>
+    /// Fedora and OCFL disagreeing about a group's versions means it needs repair (#459), so the job's
+    /// result has to say so, not only that the group couldn't be retrieved.
+    /// </summary>
+    [Fact]
+    public async Task An_Update_Of_A_Group_Whose_Fedora_And_OCFL_Versions_Disagree_Records_Why_It_Failed()
+    {
+        const string reason = "Fedora reports a different number of versions from OCFL";
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersionForImportJob(ArchivalGroupPath, transaction))
+            .Returns(Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, reason));
+
+        var result = await Execute(UpdateJob());
+
+        result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        result.Value.Errors.Should().Contain(e => e.Message!.Contains(reason) && e.Message.Contains(ArchivalGroupPath));
+        A.CallTo(() => fedoraClient.RollbackTransaction(transaction)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => fedoraClient.CommitTransaction(A<Transaction>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
     [Fact]
     public async Task Binary_Renames_Are_Performed_And_Recorded()
     {
