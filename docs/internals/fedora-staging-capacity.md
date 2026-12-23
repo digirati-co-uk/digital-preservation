@@ -54,7 +54,7 @@ commit, 16 minutes here, uses no staging disk. A reservation held until the job 
 cautious, not wrong.
 
 That remaining time isn't database work, as this page first said.
-[RFC 012](https://github.com/digirati-co-uk/digital-preservation-docs/blob/rfc/012-fedora-commit-time/rfcs/012-fedora-commit-time.md)
+[RFC 012](https://github.com/digirati-co-uk/digital-preservation-docs/blob/main/rfcs/012-fedora-commit-time.md)
 found it is mostly two things, and that both grow with the square of the group's file count:
 - **The "final storage steps",** before Fedora's database commits: fcrepo-storage-ocfl's
   `moveStagedHeadersToCache()` asks ocfl-java for the whole object once for each changed resource.
