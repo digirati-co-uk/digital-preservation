@@ -119,6 +119,29 @@ public class SearchRequestHandlerTests(DatabaseFixture fixture)
         found.IdentifierError.Should().BeNull();
     }
 
+    // The identity service answered, so the page mustn't say that it didn't, or to try again later.
+    [Theory]
+    [InlineData(ErrorCodes.BadRequest, ErrorCodes.NotFound)]     // a 400 for text that isn't a PID
+    [InlineData(ErrorCodes.NotFound, ErrorCodes.UnknownError)]   // several matches for a CatIRN
+    public async Task A_Failure_That_Is_An_Answer_Is_Not_Reported_As_No_Answer(string pidError, string catIrnError)
+    {
+        var found = await Search(IdentityAnswering(
+            Result.FailNotNull<IdentityRecord>(pidError, "PID lookup failed"),
+            Result.FailNotNull<IdentityRecord>(catIrnError, "CatIRN lookup failed")), "some/path");
+
+        found.Identifier.Should().BeNull();
+        found.IdentifierError.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_CatIrn_Lookup_That_Times_Out_Is_Reported_Even_When_The_PID_Lookup_Was_Answered()
+    {
+        var found = await Search(IdentityAnswering(
+            Result.FailNotNull<IdentityRecord>(ErrorCodes.BadRequest, "PID lookup failed"), TimedOut()));
+
+        found.IdentifierError.Should().Be("Identity Service didn't answer id=pdc7mlqc within 5000 ms");
+    }
+
     [Fact]
     public async Task A_CatIrn_Match_Is_Found_Even_When_The_PID_Lookup_Failed()
     {

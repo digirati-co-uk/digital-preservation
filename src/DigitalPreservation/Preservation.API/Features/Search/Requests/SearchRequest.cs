@@ -53,8 +53,9 @@ public class SearchRequestHandler(
 
     /// <summary>
     /// The identifier the text names: a PID, or else a CatIRN. When neither matches, the error is set if
-    /// either lookup failed for a reason other than "not found", so a slow or unavailable identity
-    /// service isn't shown as "no results" (issue #589).
+    /// the identity service didn't answer either lookup, so a slow or unavailable service isn't shown as
+    /// "no results" (issue #589). Any other failure is an answer (several matches, or a 4xx for text that
+    /// isn't an identifier): IdentityService logs it, and trying again wouldn't help.
     /// </summary>
     private async Task<(Identifier? Identifier, string? Error)> GetIdentifier(SearchRequest request, CancellationToken cancellationToken)
     {
@@ -76,8 +77,8 @@ public class SearchRequestHandler(
             return (resourceMutator.MutateIdentityRecord(byCatIrn.Value), null);
         }
 
-        var error = byPid.ErrorCode != ErrorCodes.NotFound ? byPid.ErrorMessage
-            : byCatIrn.ErrorCode != ErrorCodes.NotFound ? byCatIrn.ErrorMessage
+        var error = byPid.ErrorCode == ErrorCodes.UpstreamUnavailable ? byPid.ErrorMessage
+            : byCatIrn.ErrorCode == ErrorCodes.UpstreamUnavailable ? byCatIrn.ErrorMessage
             : null;
         return (null, error);
     }
