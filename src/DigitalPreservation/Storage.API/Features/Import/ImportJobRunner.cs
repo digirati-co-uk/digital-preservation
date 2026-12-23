@@ -62,7 +62,7 @@ public class ImportJobRunner(
             if (executeResult.Success)
             {
                 jobResult = executeResult.Value!;
-                await RecordNewVersion(jobIdentifier, jobResult, cancellationToken);
+                await RecordNewVersion(jobIdentifier, jobResult);
             }
             else
             {
@@ -228,7 +228,7 @@ public class ImportJobRunner(
     /// The job itself may have failed at this point, but the result is still a success: what version
     /// are we now on? This may be unchanged if the job itself failed.
     /// </summary>
-    private async Task RecordNewVersion(string jobIdentifier, ImportJobResult jobResult, CancellationToken cancellationToken)
+    private async Task RecordNewVersion(string jobIdentifier, ImportJobResult jobResult)
     {
         var pathUnderRoot = jobResult.ArchivalGroup.GetPathUnderRoot();
         if (!SafeRepositoryPath.IsRepositoryPath(pathUnderRoot, out var reason))
@@ -247,8 +247,11 @@ public class ImportJobRunner(
         // Fedora knows the path and it is an Archival Group; the head version, from the OCFL
         // inventory (where that read's Version came from too); and Fedora's own version list
         // reaching it (that read's Versions.Single, and #459's check that Fedora isn't behind S3).
-        logger.LogInformation("ImportJobRunner.Execute for {JobIdentifier} has returned, will read {PathUnderRoot}'s new version.",
-            jobIdentifier, pathUnderRoot);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("ImportJobRunner.Execute for {JobIdentifier} has returned, will read {PathUnderRoot}'s new version.",
+                jobIdentifier, pathUnderRoot);
+        }
         var typeResult = await fedoraClient.GetResourceType(pathUnderRoot);
         if (typeResult.Failure)
         {
@@ -308,7 +311,7 @@ public class ImportJobRunner(
     /// committing (issue #459). The full read this replaced (#515) failed in that state too, since it
     /// looked the OCFL version up in Fedora's list.
     /// </summary>
-    private async Task<string?> FedoraVersionDisagreement(string pathUnderRoot, string ocflVersion)
+    private async Task<string?> FedoraVersionDisagreement(string? pathUnderRoot, string ocflVersion)
     {
         if (!CommitOutcomeVerifier.TryParseVersionNumber(ocflVersion, out var ocflVersionNumber))
         {
