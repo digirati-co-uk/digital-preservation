@@ -14,6 +14,7 @@ public class IdentityService(
     IOptions<IdentityOptions> options) : IIdentityService
 {
     const string ApiPrefix = "/api/v1/";
+    private const string MessageTemplate = "{Message}";
     private readonly IdentityOptions identityOptions = options.Value;
     
     public string MintIdentity(string resourceType, Uri? equivalent = null)
@@ -100,10 +101,13 @@ public class IdentityService(
         var message = $"Identity Service returned {response.StatusCode} for {what}, {response.ReasonPhrase ?? "(no reason given)"}";
         if (status == 404)
         {
-            logger.LogInformation("{Message}", message);
+            if (logger.IsEnabled(LogLevel.Information))
+            {
+                logger.LogInformation(MessageTemplate, message);
+            }
             return Result.FailNotNull<IdentityRecord>(ErrorCodes.NotFound, message);
         }
-        logger.LogWarning("{Message}", message);
+        logger.LogWarning(MessageTemplate, message);
         var errorCode = status >= 500 ? ErrorCodes.UpstreamUnavailable : ErrorCodes.GetErrorCode(status);
         return Result.FailNotNull<IdentityRecord>(errorCode, message);
     }
@@ -119,13 +123,13 @@ public class IdentityService(
         if (e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
             var timedOut = $"Identity Service didn't answer {what} within {identityOptions.TimeoutMs} ms";
-            logger.LogWarning("{Message}", timedOut);
+            logger.LogWarning(MessageTemplate, timedOut);
             return Result.FailNotNull<IdentityRecord>(ErrorCodes.UpstreamUnavailable, timedOut);
         }
         if (e is HttpRequestException)
         {
             var unreachable = $"Identity Service couldn't be reached for {what}: {e.Message}";
-            logger.LogWarning(e, "{Message}", unreachable);
+            logger.LogWarning(e, MessageTemplate, unreachable);
             return Result.FailNotNull<IdentityRecord>(ErrorCodes.UpstreamUnavailable, unreachable);
         }
         logger.LogError(e, "Identity Service call for {What} failed", what);

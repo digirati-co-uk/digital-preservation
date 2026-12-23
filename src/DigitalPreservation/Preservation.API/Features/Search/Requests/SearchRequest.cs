@@ -77,10 +77,9 @@ public class SearchRequestHandler(
             return (resourceMutator.MutateIdentityRecord(byCatIrn.Value), null);
         }
 
-        var error = byPid.ErrorCode == ErrorCodes.UpstreamUnavailable ? byPid.ErrorMessage
-            : byCatIrn.ErrorCode == ErrorCodes.UpstreamUnavailable ? byCatIrn.ErrorMessage
-            : null;
-        return (null, error);
+        Result<IdentityRecord>[] lookups = [byPid, byCatIrn];
+        var unanswered = lookups.FirstOrDefault(lookup => lookup.ErrorCode == ErrorCodes.UpstreamUnavailable);
+        return (null, unanswered?.ErrorMessage);
     }
 
     private Task<SearchCollectiveDeposit?> GetDeposits(SearchRequest request)
