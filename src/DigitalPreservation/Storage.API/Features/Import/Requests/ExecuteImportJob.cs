@@ -81,17 +81,23 @@ public class ExecuteImportJobHandler(
         try
         {
             logger.LogInformation("(TX) Fedora transaction begun: {TransactionLocation}", transaction.Location);
-            var validationResult = await fedoraClient.GetValidatedArchivalGroupForImportJob(archivalGroupPathUnderRoot, transaction);
+            // Only whether the group exists, and its version: no need to build every child, which
+            // took 9 minutes for a 2,800-file group on dev before an update could start (issue #515).
+            var validationResult = await fedoraClient.GetArchivalGroupVersionForImportJob(archivalGroupPathUnderRoot, transaction);
             if (validationResult.Failure)
             {
-                return await FailEarly("Failed to retrieve Archival Group for " + archivalGroupPathUnderRoot, validationResult.ErrorCode);
+                // The reason goes in the text: it's all FailEarly logs, and when Fedora and OCFL disagree
+                // it's what says the group needs repair (#459).
+                return await FailEarly(
+                    $"Failed to retrieve Archival Group for {archivalGroupPathUnderRoot}, message: {validationResult.CodeAndMessage()}",
+                    validationResult.ErrorCode);
             }
 
-            var archivalGroup = validationResult.Value;
+            var existingVersion = validationResult.Value;
             string? sourceVersion = null;
             if (!importJob.IsUpdate)
             {
-                if(archivalGroup != null)
+                if(existingVersion != null)
                 {
                     return await FailEarly("Archival Group is not null for new Import: " + archivalGroupPathUnderRoot, ErrorCodes.Conflict);
                 }
@@ -131,11 +137,11 @@ public class ExecuteImportJobHandler(
             }
             else
             {
-                if(archivalGroup == null)
+                if(existingVersion == null)
                 {
                     return await FailEarly("Archival Group was null for update: " + archivalGroupPathUnderRoot);
                 }
-                sourceVersion = archivalGroup.Version!.OcflVersion;
+                sourceVersion = existingVersion.OcflVersion;
                 logger.LogInformation("Archival Group version: {SourceVersion}", sourceVersion);
             }
         
