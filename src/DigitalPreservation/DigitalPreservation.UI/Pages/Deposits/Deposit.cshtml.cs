@@ -278,7 +278,7 @@ public class DepositModel(
         var testArchivalGroupResult = await mediator.Send(new TestArchivalGroupPath(Deposit.ArchivalGroup.GetPathUnderRoot()!), cancellationToken);
         if (testArchivalGroupResult.Failure)
         {
-            ArchivalGroupTestWarning = $"{testArchivalGroupResult.ErrorMessage} Please check the path and enter a different, valid location under the repository root.";
+            ArchivalGroupTestWarning = $"{testArchivalGroupResult.ErrorMessage} Please check the path and enter a different, valid location inside a container.";
         }
     }
 

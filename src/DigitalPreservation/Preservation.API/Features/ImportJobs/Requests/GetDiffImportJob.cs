@@ -48,6 +48,13 @@ public class GetDiffImportJobHandler(
 
         ArchivalGroup? existingArchivalGroup = null;
         var agPathUnderRoot = request.Deposit.ArchivalGroup.GetPathUnderRoot()!;
+        // Here as well as in test-path, which is only asked when the group doesn't exist yet (issue #525)
+        var insideContainer = PreservedResource.ArchivalGroupIsInsideContainer(agPathUnderRoot);
+        if (insideContainer.Failure)
+        {
+            logger.LogWarning("Deposit {DepositId}'s Archival Group is at the repository root.", request.Deposit.Id);
+            return Result.FailNotNull<ImportJob>(insideContainer.ErrorCode!, insideContainer.ErrorMessage);
+        }
         var archivalGroupResult = await storageApi.GetArchivalGroup(request.Deposit.ArchivalGroup.AbsolutePath);
         if (archivalGroupResult is { Success: true, Value: not null })
         {
