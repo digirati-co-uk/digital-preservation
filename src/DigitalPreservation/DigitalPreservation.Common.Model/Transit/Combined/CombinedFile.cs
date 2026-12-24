@@ -49,6 +49,16 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
             return misMatches;
         }
 
+        // The file's own digest (from S3, or declared), whether or not a tool has described the file: the
+        // diff refuses a file whose digest isn't the METS's, so say so here first (#594). A tool's digest
+        // is compared below only when this one agrees, so that a file has one digest mismatch, not two.
+        var ownDigestDiffers = FileInDeposit.Digest.HasText() && FileInMets.Digest.HasText()
+                               && FileInDeposit.Digest != FileInMets.Digest;
+        if (ownDigestDiffers)
+        {
+            misMatches.Add(new FileMisMatch(nameof(DigestMetadata), "Digest", FileInDeposit.Digest, FileInMets.Digest));
+        }
+
         // (temp) do this just for FileFormatMetadata initially
         if (DepositFileFormatMetadata != null && MetsFileFormatMetadata != null)
         {
@@ -75,7 +85,7 @@ public class CombinedFile(WorkingFile? fileInDeposit, WorkingFile? fileInMets, s
                     depositContentTypes, FileInMets.ContentType));
             }
 
-            if (DepositFileFormatMetadata.Digest != MetsFileFormatMetadata.Digest)
+            if (!ownDigestDiffers && DepositFileFormatMetadata.Digest != MetsFileFormatMetadata.Digest)
             {
                 misMatches.Add(new FileMisMatch(nameof(FileFormatMetadata), "Digest", DepositFileFormatMetadata.Digest,
                     MetsFileFormatMetadata.Digest));
