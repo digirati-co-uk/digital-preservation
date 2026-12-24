@@ -119,7 +119,7 @@ public class ImportJobRunnerTests
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
                     r.Status == ImportJobStates.CompletedWithErrors
-                    && r.NewVersion == "v1"
+                    && r.NewVersion == null
                     && r.Errors != null && r.Errors.Any(e => e.Message!.Contains("version did not change"))),
                 A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
@@ -127,8 +127,8 @@ public class ImportJobRunnerTests
 
     /// <summary>
     /// Issue #383 review point 4: ExecuteImportJobHandler's FailEarly returns a Result-level success
-    /// (so executeResult.Success is true, and RecordNewVersion still runs and still records
-    /// NewVersion) even for a rolled-back failure - whose Status is already CompletedWithErrors.
+    /// (so executeResult.Success is true) even for a rolled-back failure - whose Status is already
+    /// CompletedWithErrors. Its NewVersion stays null: the job produced no version (issue #584).
     /// The previous version ran the "did the version actually move" check regardless of status, so
     /// every rolled-back update and every failed create also got a second, misleading
     /// "reported success, but..." error appended on top of its real one.
@@ -153,9 +153,40 @@ public class ImportJobRunnerTests
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
                     r.Status == ImportJobStates.CompletedWithErrors
-                    && r.NewVersion == "v1"
+                    && r.NewVersion == null
                     && r.Errors != null
                     && r.Errors.Count(e => e.Message!.Contains("version did not change")) == 0),
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    /// Issue #584: a "new" import refused because the group already exists has no SourceVersion. The
+    /// existing group's version isn't one this job produced, and recording it made the storage
+    /// activity stream call the refused job a Create.
+    /// </summary>
+    [Fact]
+    public async Task A_Refused_Create_Of_An_Existing_Group_Does_Not_Record_That_Groups_Version()
+    {
+        var mediator = A.Fake<IMediator>();
+        var store = Store(GoodGroup);
+        A.CallTo(() => mediator.Send(A<ExecuteImportJob>._, A<CancellationToken>._))
+            .Returns(Result.OkNotNull(new ImportJobResult
+            {
+                Id = new Uri("https://storage.test/import/results/" + JobId), ImportJob = new Uri("https://storage.test/import/" + JobId), ArchivalGroup = GoodGroup,
+                Status = ImportJobStates.CompletedWithErrors,
+                SourceVersion = null,
+                Errors = [new Error { Message = "Archival Group is not null for new Import: cc/thing" }]
+            }));
+        var fedora = FedoraWithGroupAt("v1", fedoraVersionCount: 1);
+
+        await Runner(mediator, store, fedora).Execute(JobId, TestContext.Current.CancellationToken);
+
+        A.CallTo(() => store.SaveFinalImportJobResult(JobId,
+                A<ImportJobResult>.That.Matches(r =>
+                    r.Status == ImportJobStates.CompletedWithErrors
+                    && r.NewVersion == null
+                    && r.Errors!.Length == 1),
                 A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
@@ -380,8 +411,10 @@ public class ImportJobRunnerTests
         A.CallTo(() => store.SaveFinalImportJobResult(JobId,
                 A<ImportJobResult>.That.Matches(r =>
                     r.Status == ImportJobStates.CompletedWithErrors
+                    && r.NewVersion == null
                     && r.Errors != null
                     && r.Errors.Any(e => e.Message!.Contains("could not be established")
+                                         && e.Message!.Contains("OCFL shows v2")
                                          && e.Message!.Contains("Fedora lists 1 version(s)"))),
                 A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();

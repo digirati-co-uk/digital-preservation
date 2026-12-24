@@ -105,6 +105,9 @@ public class GetImportJobResultHandler(
                     if (storageApiImportJobResult.Status == ImportJobStates.Completed && entity.Errors.IsNullOrWhiteSpace())
                     {
                         deposit.Status = DepositStates.Preserved;
+                        // Only a job that succeeded preserved a version. A failed one leaves whatever an
+                        // earlier job from this deposit preserved (issue #584).
+                        deposit.VersionPreserved = storageApiImportJobResult.NewVersion;
                     }
                     else
                     {
@@ -115,7 +118,6 @@ public class GetImportJobResultHandler(
                     deposit.PreservedBy = storageApiImportJobResult.CreatedBy!.GetSlug()!.UnEscapeFromUri();
                     deposit.LastModified = deposit.Preserved!.Value;
                     deposit.LastModifiedBy = deposit.PreservedBy;
-                    deposit.VersionPreserved = storageApiImportJobResult.NewVersion;
                 }
                 else
                 {
