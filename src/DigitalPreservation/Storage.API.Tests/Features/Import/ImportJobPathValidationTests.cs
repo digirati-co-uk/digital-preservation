@@ -43,6 +43,26 @@ public class ImportJobPathValidationTests
         result.ErrorCode.Should().Be(ErrorCodes.BadRequest);
     }
 
+    [Theory]
+    [InlineData("https://storage.test/repository/thing")]
+    [InlineData("https://storage.test/repository/thing/")]
+    [InlineData("https://storage.test/repository")]
+    public void A_Job_Whose_Archival_Group_Is_At_The_Repository_Root_Is_Refused(string archivalGroup)
+    {
+        // Issue #525. A new version of a group already there is refused too, so IsUpdate makes no difference.
+        foreach (var isUpdate in new[] { false, true })
+        {
+            var job = Job(archivalGroup);
+            job.IsUpdate = isUpdate;
+
+            var result = ExecuteImportJobHandler.PreProcessValidateImportJob(job);
+
+            result.Failure.Should().BeTrue();
+            result.ErrorCode.Should().Be(ErrorCodes.BadRequest);
+            result.ErrorMessage.Should().Contain("can't be at the repository root");
+        }
+    }
+
     [Fact]
     public void A_Binary_Id_That_Would_Leave_The_Root_Is_Refused()
     {

@@ -648,6 +648,12 @@ public class ExecuteImportJobHandler(
             return Result.Fail(ErrorCodes.BadRequest,
                 $"Archival Group {importJob.ArchivalGroup} is not a path under the repository root: {agReason}");
         }
+        // For a new version as well as a new group (issue #525)
+        var insideContainer = PreservedResource.ArchivalGroupIsInsideContainer(importJob.ArchivalGroup.GetPathUnderRoot());
+        if (insideContainer.Failure)
+        {
+            return insideContainer;
+        }
         if (importJob.ContainersToRename.Concat<PreservedResource>(importJob.BinariesToRename)
                 .FirstOrDefault(resource => resource.Name.IsNullOrWhiteSpace()) is { } unnamed)
         {

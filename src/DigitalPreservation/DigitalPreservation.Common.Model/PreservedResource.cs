@@ -65,6 +65,21 @@ public abstract class PreservedResource : Resource
         return Result.Fail(ErrorCodes.BadRequest, string.Join(';', badCharMessages));
     }
 
+    /// <summary>
+    /// An Archival Group belongs inside a container, never directly under the repository root, whether
+    /// it is new or already there (issue #525). The one rule, and the one message, for every place that
+    /// takes an Archival Group's path. Like <see cref="ValidPath"/>, it only looks at the string.
+    /// </summary>
+    /// <param name="pathUnderRoot">The Archival Group's path, without the "repository/" element</param>
+    public static Result ArchivalGroupIsInsideContainer(string? pathUnderRoot)
+    {
+        return pathUnderRoot?.GetParent()?.Trim('/').HasText() is true
+            ? Result.Ok()
+            : Result.Fail(ErrorCodes.BadRequest,
+                "An Archival Group can't be at the repository root. " +
+                "Choose a path inside a container, for example my-container/my-group.");
+    }
+
     public static bool ValidSlug(string? slug, out string? reason)
     {
         reason = null;

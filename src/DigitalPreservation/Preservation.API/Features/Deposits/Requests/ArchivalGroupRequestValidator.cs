@@ -8,12 +8,21 @@ namespace Preservation.API.Features.Deposits.Requests;
 
 public static class ArchivalGroupRequestValidator
 {
+    /// <param name="dbContext"></param>
+    /// <param name="storageApiClient"></param>
+    /// <param name="deposit"></param>
+    /// <param name="mintedId">The deposit's own id, when it already exists</param>
+    /// <param name="isWrite">
+    /// True when the deposit is being created or changed. False when it is only being read: a failure then
+    /// would make the deposit unreadable, so the rules about what it may be given are left out - no other
+    /// active deposit for the group, and no group at the repository root (issue #525).
+    /// </param>
     public static async Task<(bool?, Result<Deposit?>)> ValidateArchivalGroup(
         PreservationContext dbContext,
         IStorageApiClient storageApiClient,
         Deposit deposit, 
         string? mintedId = null,
-        bool checkExistence = true)
+        bool isWrite = true)
     {
         if (deposit.ArchivalGroup == null)
         {
@@ -25,7 +34,15 @@ public static class ArchivalGroupRequestValidator
         {
             return (false, Result.Fail<Deposit?>(ErrorCodes.BadRequest, $"Archive path '{archivalGroupPathUnderRoot}' contains invalid characters. {validPathResult.ErrorMessage}"));
         }
-        if (checkExistence && dbContext.Deposits.Any(d => d.Active && d.ArchivalGroupPathUnderRoot == archivalGroupPathUnderRoot && d.MintedId != mintedId))
+        if (isWrite)
+        {
+            var insideContainer = PreservedResource.ArchivalGroupIsInsideContainer(archivalGroupPathUnderRoot);
+            if (insideContainer.Failure)
+            {
+                return (false, Result.Fail<Deposit?>(insideContainer.ErrorCode!, insideContainer.ErrorMessage));
+            }
+        }
+        if (isWrite && dbContext.Deposits.Any(d => d.Active && d.ArchivalGroupPathUnderRoot == archivalGroupPathUnderRoot && d.MintedId != mintedId))
         {
             return (null, Result.Fail<Deposit?>(ErrorCodes.Conflict,
                 "An Active Deposit already exists for this archivalGroup (" + archivalGroupPathUnderRoot + ")"));

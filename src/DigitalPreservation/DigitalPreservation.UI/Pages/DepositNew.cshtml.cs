@@ -119,9 +119,10 @@ public class DepositNewModel(IMediator mediator, ILogger<DepositNewModel> logger
             return false;
         }
         var parentPath = pathUnderRoot.GetParent();
-        if (parentPath.IsNullOrWhiteSpace())
+        var insideContainer = PreservedResource.ArchivalGroupIsInsideContainer(pathUnderRoot);
+        if (insideContainer.Failure)
         {
-            TempData[TempDataKeys.CreateDepositFail] = "You can't create a deposit for an Archival Group at the repository root.";
+            TempData[TempDataKeys.CreateDepositFail] = insideContainer.ErrorMessage;
             return false;
         }
         var validPathResult = PreservedResource.ValidPath(pathUnderRoot);
