@@ -312,7 +312,7 @@ public class CommitOutcomeVerifier(
         return hasNewContent ? null : $"{path}, which the import replaced, doesn't have its new content in Fedora";
     }
 
-    private static bool TryParseVersionNumber(string ocflVersion, out int number)
+    internal static bool TryParseVersionNumber(string ocflVersion, out int number)
     {
         number = 0;
         return ocflVersion.Length > 1

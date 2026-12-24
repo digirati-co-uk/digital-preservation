@@ -56,12 +56,9 @@ public class ExecuteImportJobRenameTests
         ImportFakes.AcceptsCommitRecord(importJobResultStore);
         ImportFakes.FedoraAgreesWithS3(fedoraClient);
         A.CallTo(() => fedoraClient.BeginTransaction()).Returns(transaction);
-        A.CallTo(() => fedoraClient.GetValidatedArchivalGroupForImportJob(ArchivalGroupPath, transaction))
-            .Returns(Result.OkNotNull<ArchivalGroup?>(new ArchivalGroup
-            {
-                Id = ArchivalGroupUri,
-                Version = new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }
-            }));
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersionForImportJob(ArchivalGroupPath, transaction))
+            .Returns(Result.OkNotNull<ObjectVersion?>(
+                new ObjectVersion { OcflVersion = "v1", MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }));
         A.CallTo(() => importJobResultStore.SaveRunningImportJobResult(JobId, A<ImportJobResult>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(true));
         A.CallTo(() => fedoraClient.UpdateContainerMetadata(
@@ -101,6 +98,44 @@ public class ExecuteImportJobRenameTests
         result.Value.ContainersRenamed.Should().Equal(objects, folder);
         A.CallTo(() => fedoraClient.Rename(objects, "tester", transaction, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
         A.CallTo(() => fedoraClient.Rename(folder, "tester", transaction, A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+    }
+
+    /// <summary>
+    /// Issue #515: an update needs only the group's current version before it starts. Building the
+    /// whole group took 9 minutes for a 2,800-file group on dev, with the job showing as waiting.
+    /// </summary>
+    [Fact]
+    public async Task An_Update_Takes_Its_Source_Version_Without_Building_The_Whole_Group()
+    {
+        var job = UpdateJob();
+        var objects = Container("objects", "Digitised objects");
+        job.ContainersToRename.Add(objects);
+
+        var result = await Execute(job);
+
+        result.Value!.Status.Should().Be(ImportJobStates.Completed);
+        result.Value.SourceVersion.Should().Be("v1");
+        A.CallTo(() => fedoraClient.GetValidatedArchivalGroupForImportJob(A<string>._, A<Transaction?>._)).MustNotHaveHappened();
+        A.CallTo(() => fedoraClient.GetResource(A<string?>._, A<Transaction?>._, A<CancellationToken>._)).MustNotHaveHappened();
+    }
+
+    /// <summary>
+    /// Fedora and OCFL disagreeing about a group's versions means it needs repair (#459), so the job's
+    /// result has to say so, not only that the group couldn't be retrieved.
+    /// </summary>
+    [Fact]
+    public async Task An_Update_Of_A_Group_Whose_Fedora_And_OCFL_Versions_Disagree_Records_Why_It_Failed()
+    {
+        const string reason = "Fedora reports a different number of versions from OCFL";
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersionForImportJob(ArchivalGroupPath, transaction))
+            .Returns(Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, reason));
+
+        var result = await Execute(UpdateJob());
+
+        result.Value!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
+        result.Value.Errors.Should().Contain(e => e.Message!.Contains(reason) && e.Message.Contains(ArchivalGroupPath));
+        A.CallTo(() => fedoraClient.RollbackTransaction(transaction)).MustHaveHappenedOnceExactly();
+        A.CallTo(() => fedoraClient.CommitTransaction(A<Transaction>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
 
     [Fact]

@@ -49,6 +49,13 @@ public interface IFedoraClient
     Task<Result<ArchivalGroup?>> CreateArchivalGroup(string pathUnderFedoraRoot, string callerIdentity, string name, Transaction transaction, CancellationToken cancellationToken = default);
     Task<Result<Binary?>> PutBinary(Binary binary, string callerIdentity, Transaction transaction, CancellationToken cancellationToken = default);
     Task<Result<ArchivalGroup?>> GetValidatedArchivalGroupForImportJob(string pathUnderFedoraRoot, Transaction? transaction = null);
+    /// <summary>
+    /// What an import job needs to know before it starts, without building the group (issue #515):
+    /// the existing Archival Group's current version, or null when nothing is at the path and a group
+    /// can be created there. Makes the same checks as <see cref="GetValidatedArchivalGroupForImportJob"/>,
+    /// including that Fedora's versions agree with OCFL's, but doesn't load every child.
+    /// </summary>
+    Task<Result<ObjectVersion?>> GetArchivalGroupVersionForImportJob(string pathUnderFedoraRoot, Transaction? transaction = null);
    Task<Result<PreservedResource>> Delete(PreservedResource resource, string callerIdentity, Transaction transaction, CancellationToken cancellationToken = default);
    Task<Result> DeleteContainerOutsideOfArchivalGroup(string pathUnderFedoraRoot, string callerIdentity, bool purge, CancellationToken cancellationToken);
    /// <summary>

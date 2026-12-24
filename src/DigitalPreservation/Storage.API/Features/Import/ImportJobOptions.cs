@@ -55,4 +55,43 @@ public class ImportJobOptions
     /// regardless of which one actually executes jobs, the same as the static Validate it replaces did).
     /// </summary>
     public bool HeartbeatIntervalIsSafelyBelowWindow() => HeartbeatIntervalSeconds < HeartbeatWindowMinutes * 60;
+
+    /// <summary>
+    /// How many import jobs one importer runs at once, each for a different Archival Group (issue
+    /// #446; one active job per group is enforced when a job is queued, #460). 1, the default, is
+    /// the behaviour before #446. Above 1, <see cref="StagingBudgetBytes"/> must be set: concurrent
+    /// jobs are what can fill Fedora's staging disk (issue #461).
+    /// </summary>
+    public int MaxConcurrentJobs { get; set; } = 1;
+
+    /// <summary>
+    /// The bytes of Fedora's staging disk that admitted import jobs may reserve between them (issue
+    /// #461). Null, the default, admits every job without counting. Set it per environment from the
+    /// size of Fedora's staging volume, below the staging-disk alarm's threshold: 75% of the
+    /// filesystem is suggested. A configured number, not a free-space reading, so that admission
+    /// decisions taken by several importers at once agree.
+    /// </summary>
+    public long? StagingBudgetBytes { get; set; }
+
+    /// <summary>
+    /// Added to a job's staging estimate for each resource it touches, for Fedora's header files and
+    /// filesystem block rounding. Measured at about 14 KB per file on dev (issue #461); 64 KiB leaves
+    /// room.
+    /// </summary>
+    public long StagingAllowancePerResourceBytes { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// How long a job that doesn't fit the staging budget waits before it is tried again. At most
+    /// 900, SQS's longest message delay. The reap sweep re-queues a job left waiting for twice this,
+    /// in case an importer died between taking its message and re-sending it.
+    /// </summary>
+    public int StagingWaitDelaySeconds { get; set; } = 300;
+
+    /// <summary>Checked at startup, like the heartbeat settings above.</summary>
+    public bool ConcurrencyIsSafelyConfigured() =>
+        MaxConcurrentJobs >= 1
+        && (MaxConcurrentJobs == 1 || StagingBudgetBytes is > 0)
+        && StagingBudgetBytes is null or > 0
+        && StagingAllowancePerResourceBytes >= 0
+        && StagingWaitDelaySeconds is >= 1 and <= 900;
 }

@@ -1,10 +1,12 @@
 using System.Net;
+using Dapper;
 using DigitalPreservation.Common.Model;
 using DigitalPreservation.Common.Model.Results;
 using FakeItEasy;
 using Storage.API.Fedora.Vocab;
 using Storage.API.Tests.TestingInfrastructure;
 using Storage.Repository.Common;
+using Npgsql;
 
 namespace Storage.API.Tests.Fedora.Contract;
 
@@ -70,6 +72,87 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
         await client.CommitTransaction(transaction, Ct);
         transaction.CommitStatusCode.Should().NotBe(HttpStatusCode.NoContent);
         (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// #462: a deposit file that changed after the import job's diff. Fedora refuses it against the
+    /// job's digest, and the failure says what probably happened and what to do.
+    /// </summary>
+    [Fact]
+    public async Task A_Source_That_Changed_After_The_Diff_Is_Refused_And_The_Failure_Says_So()
+    {
+        var group = NewPath("changed-source");
+        var client = Fedora.CreateClient(StorageServing(Bytes("the file as it is now")));
+        var transaction = await client.BeginTransaction();
+        (await client.CreateArchivalGroup(group, Caller, "Group", transaction, Ct)).Success.Should().BeTrue();
+
+        var binary = NewBinary($"{group}/file.txt", Bytes("the file as the diff saw it"), "File");
+        var put = await client.PutBinary(binary, Caller, transaction, Ct);
+
+        put.Failure.Should().BeTrue();
+        put.ErrorCode.Should().Be(ErrorCodes.Conflict);
+        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed")
+            .And.Contain("Checksum mismatch")
+            .And.Contain("may have changed after this import job was made");
+        await client.RollbackTransaction(transaction);
+        (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// #462: a deposit file that's gone when the import reaches it. The failure names the source and
+    /// the reason, rather than "HttpRequestMessage for binary PUT is null", and nothing is written.
+    /// </summary>
+    [Fact]
+    public async Task A_Source_That_Is_Gone_Fails_Naming_It()
+    {
+        var group = NewPath("missing-source");
+        var storage = A.Fake<IStorage>();
+        A.CallTo(() => storage.GetStream(A<Uri>._)).Returns(Task.FromResult(
+            Result.Fail<(Stream?, DateTime)>(ErrorCodes.NotFound, $"Could not get stream for s3://deposit-bucket/{group}/file.txt")));
+        var client = Fedora.CreateClient(storage);
+        var transaction = await client.BeginTransaction();
+        (await client.CreateArchivalGroup(group, Caller, "Group", transaction, Ct)).Success.Should().BeTrue();
+
+        var put = await client.PutBinary(NewBinary($"{group}/file.txt", Bytes("never read"), "File"), Caller, transaction, Ct);
+
+        put.Failure.Should().BeTrue();
+        put.ErrorCode.Should().Be(ErrorCodes.NotFound);
+        put.ErrorMessage.Should().Contain($"PUT {group}/file.txt failed: its source s3://deposit-bucket/{group}/file.txt could not be read ({ErrorCodes.NotFound}).")
+            .And.Contain("moved or deleted after this import job was made")
+            .And.NotContain("HttpRequestMessage")
+            .And.NotContain("Could not get stream", "the source is named once, not again in storage's reason");
+        await client.RollbackTransaction(transaction);
+        (await StatusOf(group)).Should().Be(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>
+    /// #580: deleting an empty container without purge succeeds, and leaves a tombstone. It used to
+    /// delete the container but report UnknownError.
+    /// </summary>
+    [Fact]
+    public async Task Deleting_A_Container_Without_Purge_Succeeds_And_Leaves_A_Tombstone()
+    {
+        var path = NewPath("delete-no-purge");
+        (await PutContainer(path)).Should().Be(HttpStatusCode.Created);
+        var client = Fedora.CreateClient(StorageServing(Bytes("x")));
+
+        var deleted = await client.DeleteContainerOutsideOfArchivalGroup(path, Caller, purge: false, Ct);
+
+        deleted.Success.Should().BeTrue(deleted.ErrorMessage);
+        (await StatusOf(path)).Should().Be(HttpStatusCode.Gone, "the URL is kept, as a tombstone");
+    }
+
+    [Fact]
+    public async Task Deleting_A_Container_With_Purge_Succeeds_And_Frees_The_Url()
+    {
+        var path = NewPath("delete-purge");
+        (await PutContainer(path)).Should().Be(HttpStatusCode.Created);
+        var client = Fedora.CreateClient(StorageServing(Bytes("x")));
+
+        var deleted = await client.DeleteContainerOutsideOfArchivalGroup(path, Caller, purge: true, Ct);
+
+        deleted.Success.Should().BeTrue(deleted.ErrorMessage);
+        (await StatusOf(path)).Should().Be(HttpStatusCode.NotFound, "the tombstone is purged");
     }
 
     [Fact]
@@ -144,6 +227,103 @@ public abstract class FedoraClientContractTests(FedoraFixture fedora) : FedoraCo
         var container = (await Fedora.CreateClient(withDatabase: true).GetResource(parent)).Value
             .Should().BeOfType<Container>().Subject;
         container.Binaries.Should().HaveCount(20);
+    }
+
+    /// <summary>
+    /// Issue #574: the listing FedoraDB builds from Fedora's tables must skip a deleted child, as
+    /// Fedora's own listing does, even when the search index still has the child. That's what a
+    /// rollback to an older database copy leaves: we put the child's search-index rows back after
+    /// the delete to reproduce it.
+    /// </summary>
+    [Fact]
+    public async Task The_Database_Listing_Skips_A_Deleted_Child_Even_When_The_Search_Index_Still_Has_It()
+    {
+        // FedoraDB needs each type it lists in search_rdf_type - our Archival Group, a container and a
+        // binary - so make an Archival Group first, and put a file in the parent below.
+        var client = Fedora.CreateClient(StorageServing(Bytes("x")));
+        var setup = await client.BeginTransaction();
+        (await client.CreateArchivalGroup(NewPath("type-seed"), Caller, "Seed", setup, Ct)).Success.Should().BeTrue();
+        await client.CommitTransaction(setup, Ct);
+
+        var parent = NewPath("deleted-child");
+        (await PutContainer(parent)).Should().Be(HttpStatusCode.Created);
+        (await PutContainer($"{parent}/kept")).Should().Be(HttpStatusCode.Created);
+        (await PutContainer($"{parent}/gone")).Should().Be(HttpStatusCode.Created);
+        (await PutBinary($"{parent}/file.txt", Bytes("a file"))).Should().Be(HttpStatusCode.Created);
+
+        await DeleteLeavingTheSearchIndex($"{parent}/gone");
+
+        var db = Fedora.CreateFedoraDb();
+        db.Available.Should().BeTrue("FedoraDB reads Fedora's search_rdf_type table");
+        var fromDb = await db.GetPopulatedContainer(At(parent));
+
+        fromDb!.Binaries.Should().ContainSingle("files are still listed");
+        fromDb.Containers.Select(c => c.Id!.ToString()).Should()
+            .ContainSingle().Which.Should().EndWith($"/{parent}/kept", "the deleted child is ended in containment");
+    }
+
+    /// <summary>
+    /// #575 review: search joins containment to the search index too, so it must also skip a deleted
+    /// file whose search-index rows a rollback left behind.
+    /// </summary>
+    [Fact]
+    public async Task Search_Skips_A_Deleted_File_Even_When_The_Search_Index_Still_Has_It()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        var parent = NewPath("search-deleted");
+        (await PutContainer(parent)).Should().Be(HttpStatusCode.Created);
+        (await PutBinary($"{parent}/kept-{token}.txt", Bytes("kept"))).Should().Be(HttpStatusCode.Created);
+        (await PutBinary($"{parent}/gone-{token}.txt", Bytes("gone"))).Should().Be(HttpStatusCode.Created);
+
+        await DeleteLeavingTheSearchIndex($"{parent}/gone-{token}.txt");
+
+        var db = Fedora.CreateFedoraDb();
+        (await db.GetSearchCount(token)).Should().Be(1, "the deleted file is ended in containment");
+        (await db.GetSimpleSearch(token)).Should().ContainSingle()
+            .Which.FedoraId.Should().EndWith($"/{parent}/kept-{token}.txt");
+    }
+
+    /// <summary>
+    /// Deletes a resource, then puts back the search-index rows the delete removed, as a restored older
+    /// copy of the database would still have them. Fedora's containment row stays, ended.
+    /// </summary>
+    private async Task DeleteLeavingTheSearchIndex(string path)
+    {
+        await using var connection = new NpgsqlConnection(Fedora.DatabaseConnectionString);
+        await connection.OpenAsync(Ct);
+        var like = $"%/{path}";
+        var searchRow = await connection.QuerySingleAsync<StaleSearchRow>(
+            "select id, fedora_id as FedoraId, created, modified, content_size as ContentSize, mime_type as MimeType " +
+            "from simple_search where fedora_id like @like", new { like });
+        var typeIds = (await connection.QueryAsync<long>(
+            "select rdf_type_id from search_resource_rdf_type where resource_id = @id", new { id = searchRow.Id })).ToList();
+
+        using (var delete = await Fedora.Client.DeleteAsync(At(path), Ct))
+        {
+            delete.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        if (await connection.ExecuteScalarAsync<int>("select count(*) from simple_search where fedora_id like @like", new { like }) == 0)
+        {
+            var newId = await connection.ExecuteScalarAsync<long>(
+                "insert into simple_search (fedora_id, created, modified, content_size, mime_type) " +
+                "values (@FedoraId, @Created, @Modified, @ContentSize, @MimeType) returning id", searchRow);
+            foreach (var typeId in typeIds)
+            {
+                await connection.ExecuteAsync(
+                    "insert into search_resource_rdf_type (resource_id, rdf_type_id) values (@newId, @typeId)", new { newId, typeId });
+            }
+        }
+    }
+
+    private sealed class StaleSearchRow
+    {
+        public long Id { get; set; }
+        public string FedoraId { get; set; } = "";
+        public DateTime? Created { get; set; }
+        public DateTime? Modified { get; set; }
+        public long? ContentSize { get; set; }
+        public string? MimeType { get; set; }
     }
 
     [Fact]

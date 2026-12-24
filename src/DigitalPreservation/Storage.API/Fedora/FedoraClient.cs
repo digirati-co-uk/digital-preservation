@@ -304,6 +304,42 @@ internal class FedoraClient(
             $"Cannot create Archival Group {pathUnderFedoraRoot} - {info.ErrorMessage}");
     }
 
+    public async Task<Result<ObjectVersion?>> GetArchivalGroupVersionForImportJob(string pathUnderFedoraRoot, Transaction? transaction = null)
+    {
+        var info = await GetResourceType(pathUnderFedoraRoot, transaction);
+        if (info is { Success: true, Value: nameof(ArchivalGroup) })
+        {
+            // As GetPopulatedArchivalGroup, up to the point where it builds every child: read outside
+            // the caller's transaction, and Fedora's versions must match OCFL's.
+            var uri = converters.GetFedoraUri(pathUnderFedoraRoot);
+            var versions = await GetFedoraVersions(uri);
+            if (versions == null)
+            {
+                return Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"No versions found for {uri}");
+            }
+            var storageMap = await GetCacheableStorageMap(uri, null, true);
+            if (MergeVersions(versions, storageMap.AllVersions) is { } disagreement)
+            {
+                return Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"{uri}: {disagreement}");
+            }
+            var current = versions.SingleOrDefault(v => v.OcflVersion == storageMap.Version.OcflVersion);
+            return current == null
+                ? Result.Fail<ObjectVersion?>(ErrorCodes.UnknownError, $"Fedora doesn't list OCFL's version {storageMap.Version.OcflVersion} of {uri}")
+                : Result.Ok<ObjectVersion?>(current);
+        }
+        if (info.ErrorCode == ErrorCodes.NotFound)
+        {
+            var validateResult = await ContainerCanBeCreatedAtPath(pathUnderFedoraRoot, false, transaction);
+            if (validateResult.Failure)
+            {
+                return Result.Cast<Container?, ObjectVersion?>(validateResult);
+            }
+            return Result.Ok<ObjectVersion>(null);
+        }
+        return Result.Fail<ObjectVersion?>(info.ErrorCode ?? ErrorCodes.UnknownError,
+            $"Cannot create Archival Group {pathUnderFedoraRoot} - {info.ErrorMessage}");
+    }
+
     /// <summary>
     /// Walk up the Uri of a resource until we get to an ArchivalGroup or to the Fedora root
     /// </summary>
@@ -552,22 +588,21 @@ internal class FedoraClient(
             return Result.Fail<Binary>(ErrorCodes.BadRequest, "No checksum obtainable for binary " + binary.Id.GetPathUnderRoot());
         }
         logger.LogInformation("Binary {Path} has checksum {Checksum}", binary.Id!.AbsolutePath, binary.Digest);
-        HttpRequestMessage? req;
+        HttpRequestMessage req;
         HttpResponseMessage? response;
         try
         {
-            req = await MakeBinaryPut(binary, transaction);
+            var made = await MakeBinaryPut(binary, transaction);
+            if (made.Failure)
+            {
+                return Result.Fail<Binary>(made.ErrorCode ?? ErrorCodes.UnknownError, made.ErrorMessage);
+            }
+            req = made.Value!;
         }
         catch (Exception e)
         {
             logger.LogError(e, "Unable to Make a binary PUT request");
             return Result.Fail<Binary>(ErrorCodes.UnknownError, "Unable to Make a binary PUT request: " + e.Message);
-        }
-
-        if (req == null)
-        {
-            logger.LogError("HttpRequestMessage for binary PUT is null");
-            return Result.Fail<Binary>(ErrorCodes.UnknownError, "HttpRequestMessage for binary PUT is null");
         }
         try
         {
@@ -586,14 +621,13 @@ internal class FedoraClient(
             // But we want to reinstate a binary.
 
             // Log or record somehow that this has happened?
-            var retryReq = (await MakeBinaryPut(binary, transaction))?
-                .OverwriteTombstone();
-            if (retryReq == null)
+            var retry = await MakeBinaryPut(binary, transaction);
+            if (retry.Failure)
             {
-                logger.LogError("HttpRequestMessage for binary Retry PUT is null");
-                return Result.Fail<Binary>(ErrorCodes.UnknownError, "HttpRequestMessage for binary Retry PUT is null");
+                return Result.Fail<Binary>(retry.ErrorCode ?? ErrorCodes.UnknownError, retry.ErrorMessage);
             }
-            response = await httpClient.SendAsync(retryReq, cancellationToken);
+            req = retry.Value!.OverwriteTombstone();
+            response = await httpClient.SendAsync(req, cancellationToken);
         }
 
         if (!response.IsSuccessStatusCode)
@@ -605,7 +639,8 @@ internal class FedoraClient(
             // this message verbatim as the import job's failure, a slug alone (page-001.jpg) is ambiguous
             // across folders (#292), and binary.Id is a Storage API URI whose host must not reach
             // Preservation API callers (#265, #360). The same goes for the other PutBinary failures.
-            return Result.Fail<Binary>(code, $"PUT {binary.Id.GetPathUnderRoot()} failed; response from Fedora was {response.StatusCode}: {message}");
+            return Result.Fail<Binary>(code, $"PUT {binary.Id.GetPathUnderRoot()} failed; response from Fedora was {response.StatusCode}: {message}"
+                                             + ChangedSourceHint(message));
         }
         var metadataUri = req.RequestUri!.MetadataUri();
         
@@ -662,7 +697,17 @@ internal class FedoraClient(
         return Result.Ok();
     }
 
-    private async Task<HttpRequestMessage?> MakeBinaryPut(Binary binary, Transaction transaction)
+    /// <summary>
+    /// Fedora checks every binary against the digest the import job sends, so a deposit file that
+    /// changed after the job's diff is refused, never preserved (#462). Say so, since the checksum
+    /// message alone doesn't tell the depositor what to do.
+    /// </summary>
+    internal static string ChangedSourceHint(string? fedoraMessage) =>
+        fedoraMessage != null && fedoraMessage.Contains("Checksum mismatch", StringComparison.OrdinalIgnoreCase)
+            ? " The file in the deposit may have changed after this import job was made: make a new diff, and run that."
+            : "";
+
+    private async Task<Result<HttpRequestMessage>> MakeBinaryPut(Binary binary, Transaction transaction)
     {
         logger.LogInformation("Constructing a Binary PUT for {Path}", binary.Id!.AbsolutePath);
         var fedoraLocation = converters.GetFedoraUri(binary.Id.GetPathUnderRoot());
@@ -670,9 +715,11 @@ internal class FedoraClient(
             .InTransaction(transaction)
             .WithDigest(binary.Digest, "sha-256"); // move algorithm choice to constant
 
-        // This could instead reference the file in S3, for Fedora to fetch
-        // https://fedora-project.slack.com/archives/C8B5TSR4J/p1710164226000799
-        // ^ not possible rn - but can use a signed HTTP url to fetch! (TODO)
+        // The bytes are streamed through the importer, deliberately. Fedora could fetch them itself
+        // (external content from a presigned URL, #450), but measured on a 38.7 GB import the
+        // importer isn't the constraint: 14% CPU, under 90 MB of memory. Each file's ~65 MB/s is S3's
+        // single-stream read, timed on its own on dev, and Fedora fetching would read one stream per
+        // file too. See docs/internals/fedora-fetch-stage-1.md before changing it.
         
         Stream putStream;
         try
@@ -686,13 +733,15 @@ internal class FedoraClient(
             else
             {
                 logger.LogError("Unable to read origin as stream: {CodeAndMessage}", streamResult.CodeAndMessage());
-                return null;
+                // Storage's message repeats the S3 URI ("Could not get stream for s3://..."), which the
+                // failure already names, so the error code is the useful part here.
+                return SourceUnreadable(binary, streamResult.ErrorCode, streamResult.ErrorCode ?? ErrorCodes.UnknownError);
             }
         }
         catch (Exception e)
         {
             logger.LogError(e, "Unable to read origin as stream");
-            return null;
+            return SourceUnreadable(binary, ErrorCodes.UnknownError, e.Message);
         }        
         try
         {
@@ -703,11 +752,22 @@ internal class FedoraClient(
         catch (Exception e)
         {
             logger.LogError(e, "Unable to construct StreamContent");
-            return null;
+            return Result.FailNotNull<HttpRequestMessage>(ErrorCodes.UnknownError,
+                $"PUT {binary.Id.GetPathUnderRoot()} failed: unable to stream its source {binary.Origin}: {e.Message}");
         }
 
-        return req;
+        return Result.OkNotNull(req);
     }
+
+    /// <summary>
+    /// The deposit file couldn't be read when the import reached it: moved or deleted since the job
+    /// was made, by another system writing to its own bucket, say (#462). Name it, rather than fail
+    /// later with a null request.
+    /// </summary>
+    private static Result<HttpRequestMessage> SourceUnreadable(Binary binary, string? errorCode, string? reason) =>
+        Result.FailNotNull<HttpRequestMessage>(errorCode ?? ErrorCodes.UnknownError,
+            $"PUT {binary.Id!.GetPathUnderRoot()} failed: its source {binary.Origin} could not be read ({reason}). " +
+            "It may have been moved or deleted after this import job was made.");
 
     /// <summary>
     /// For deleting resources within AGs.
@@ -826,6 +886,9 @@ internal class FedoraClient(
                 {
                     return await PurgeTombstone(cancellationToken, fedoraLocation);
                 }
+                // Deleted, leaving a tombstone that reserves the URL (#580: this used to fall through
+                // to the UnknownError below, so a delete that worked was reported as a failure).
+                return Result.Ok();
             }
             else
             {

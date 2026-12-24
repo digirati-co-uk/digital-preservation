@@ -1,4 +1,5 @@
-﻿using DigitalPreservation.Common.Model.Identity;
+﻿using DigitalPreservation.Common.Model;
+using DigitalPreservation.Common.Model.Identity;
 using DigitalPreservation.Common.Model.Results;
 using DigitalPreservation.Common.Model.Search;
 using LeedsDlipServices.Identity;
@@ -30,12 +31,13 @@ public class SearchRequestHandler(
     {
         var returnValue = new SearchCollection();
         var fedoraResult = await GetFedoraResults(request);
-        var identifier = await GetIdentifier(request, cancellationToken);
+        var (identifier, identifierError) = await GetIdentifier(request, cancellationToken);
         var depositSearch = await GetDeposits(request);
         
         returnValue.FedoraSearch = fedoraResult;
         returnValue.DepositSearch = depositSearch;
         returnValue.Identifier = identifier;
+        returnValue.IdentifierError = identifierError;
         returnValue.text = request.Text;
         returnValue.SearchType = request.Type;
 
@@ -49,20 +51,35 @@ public class SearchRequestHandler(
         return fedoraResult is { Success: true, Value: not null } ? fedoraResult.Value : null;
     }
 
-    private async Task<Identifier?> GetIdentifier(SearchRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// The identifier the text names: a PID, or else a CatIRN. When neither matches, the error is set if
+    /// the identity service didn't answer either lookup, so a slow or unavailable service isn't shown as
+    /// "no results" (issue #589). Any other failure is an answer (several matches, or a 4xx for text that
+    /// isn't an identifier): IdentityService logs it, and trying again wouldn't help.
+    /// </summary>
+    private async Task<(Identifier? Identifier, string? Error)> GetIdentifier(SearchRequest request, CancellationToken cancellationToken)
     {
-        // Identifier search get first matchind Id or CatIRN
-        var sv = new SchemaAndValue()
+        var sv = new SchemaAndValue
         {
             Schema = "pid",
             Value = request.Text
         };
-        var identityResult = await identityService.GetIdentityBySchema(sv, cancellationToken);
+        var byPid = await identityService.GetIdentityBySchema(sv, cancellationToken);
+        if (byPid is { Success: true, Value: not null })
+        {
+            return (resourceMutator.MutateIdentityRecord(byPid.Value), null);
+        }
 
-        if (identityResult.Value is null)
-            identityResult = await identityService.GetIdentityByCatIrn(request.Text, cancellationToken);
+        // The text may still be a CatIRN, even when the PID lookup failed.
+        var byCatIrn = await identityService.GetIdentityByCatIrn(request.Text, cancellationToken);
+        if (byCatIrn is { Success: true, Value: not null })
+        {
+            return (resourceMutator.MutateIdentityRecord(byCatIrn.Value), null);
+        }
 
-        return identityResult is { Success: true, Value: not null } ? resourceMutator.MutateIdentityRecord(identityResult.Value) : null;
+        Result<IdentityRecord>[] lookups = [byPid, byCatIrn];
+        var unanswered = lookups.FirstOrDefault(lookup => lookup.ErrorCode == ErrorCodes.UpstreamUnavailable);
+        return (null, unanswered?.ErrorMessage);
     }
 
     private Task<SearchCollectiveDeposit?> GetDeposits(SearchRequest request)

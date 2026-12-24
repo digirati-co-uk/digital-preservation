@@ -90,6 +90,28 @@ public class SqsImportJobQueue(
         return jobIdentifier;
     }
 
+    /// <summary>
+    /// Sent straight to the importer's own queue, not through SNS, because only SQS can delay a message
+    /// (at most 15 minutes). Needs sqs:SendMessage on the queue for the importer's role.
+    /// </summary>
+    public async ValueTask RequeueRequest(string jobIdentifier, TimeSpan delay, CancellationToken cancellationToken)
+    {
+        await EnsureOptions(cancellationToken);
+        var delaySeconds = (int)Math.Clamp(Math.Ceiling(delay.TotalSeconds), 0, 900);
+        var body = JsonSerializer.Serialize(new ImportJobMessage { Id = jobIdentifier });
+        await sqsClient.SendMessageAsync(new SendMessageRequest
+        {
+            QueueUrl = queueUrl,
+            MessageBody = body,
+            DelaySeconds = delaySeconds
+        }, cancellationToken);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("Re-queued import job {JobIdentifier} to be tried again in {DelaySeconds}s",
+                jobIdentifier, delaySeconds);
+        }
+    }
+
     private string GetJobId(Message message)
     {
         try

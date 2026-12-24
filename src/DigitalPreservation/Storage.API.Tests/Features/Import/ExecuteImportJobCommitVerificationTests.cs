@@ -60,11 +60,8 @@ public class ExecuteImportJobCommitVerificationTests
         Status = ImportJobStates.Waiting
     };
 
-    private static ArchivalGroup ExistingGroupAtVersion(string ocflVersion) => new()
-    {
-        Id = ArchivalGroupUri,
-        Version = new ObjectVersion { OcflVersion = ocflVersion, MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow }
-    };
+    private static ObjectVersion ExistingGroupAtVersion(string ocflVersion) =>
+        new() { OcflVersion = ocflVersion, MementoTimestamp = "t", MementoDateTime = DateTime.UtcNow };
 
     private ExecuteImportJobHandler CreateHandler() =>
         // No-op delay: these tests exercise the retry/backoff logic (call counts, which outcome
@@ -80,8 +77,8 @@ public class ExecuteImportJobCommitVerificationTests
     {
         var transaction = new Transaction { Location = TxLocation };
         A.CallTo(() => fedoraClient.BeginTransaction()).Returns(transaction);
-        A.CallTo(() => fedoraClient.GetValidatedArchivalGroupForImportJob(ArchivalGroupPath, transaction))
-            .Returns(Result.OkNotNull<ArchivalGroup?>(ExistingGroupAtVersion(sourceVersion)));
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersionForImportJob(ArchivalGroupPath, transaction))
+            .Returns(Result.OkNotNull<ObjectVersion?>(ExistingGroupAtVersion(sourceVersion)));
         A.CallTo(() => importJobResultStore.SaveRunningImportJobResult(JobId, A<ImportJobResult>._, A<CancellationToken>._))
             .Returns(Result.OkNotNull(true));
         // IsUpdate is true for every job in this file, so the handler always reaches this call
@@ -339,8 +336,8 @@ public class ExecuteImportJobCommitVerificationTests
             IsUpdate = false
         };
         A.CallTo(() => fedoraClient.BeginTransaction()).Returns(transaction);
-        A.CallTo(() => fedoraClient.GetValidatedArchivalGroupForImportJob(ArchivalGroupPath, transaction))
-            .Returns(Result.Ok<ArchivalGroup?>(null));
+        A.CallTo(() => fedoraClient.GetArchivalGroupVersionForImportJob(ArchivalGroupPath, transaction))
+            .Returns(Result.Ok<ObjectVersion?>(null));
         A.CallTo(() => fedoraClient.CreateArchivalGroup(
                 ArchivalGroupPath, A<string>._, "Thing", transaction, A<CancellationToken>._))
             .Returns(Result.OkNotNull<ArchivalGroup?>(new ArchivalGroup { Id = ArchivalGroupUri }));

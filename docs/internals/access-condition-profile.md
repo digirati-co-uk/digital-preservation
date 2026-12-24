@@ -188,8 +188,8 @@ lists every problem found:
 
 - **Reading:** an unknown or misspelt property is an error. The reader skips comments and trailing
   commas, but keep a profile document plain JSON: other consumers read the same document (a Python
-  IIIF builder's `json` module accepts neither), so notes about it belong on this page, not in the file.
-  A test checks `leeds.json` parses as strict JSON.
+  IIIF builder's `json` module accepts neither), so notes about it belong on this page, or in an
+  annotated copy beside it. A test checks `leeds.json` parses as strict JSON.
 - **Keys:** restriction values, statement values, category values, IIIF entry ids and derived values
   must be non-blank (a blank means *(inherit from parent)* in the forms), unique, and not `__none__`
   or `*`.
@@ -211,6 +211,10 @@ lists every problem found:
 
 The detail is on the documentation site and in
 [effective-metadata-inheritance.md](../effective-metadata-inheritance.md); in brief:
+
+[`src/access-conditions/access_conditions.py`](../../src/access-conditions/README.md) does the same for one
+div, from its two choices, as one short Python function with no packages: for experimenting, and for
+anyone writing these elements outside the platform (Goobi, say).
 
 - The chosen statement is written as `mods:accessCondition type="{statements.type}"`, inherited down
   the tree exactly like the restriction (including a file's fallback to its logical range).
@@ -286,8 +290,16 @@ Leeds' migrated EPrints material, for example, has none and is meant to be open.
 ## Worked example: Leeds
 
 The Leeds document is `Preservation.API/AccessConditionProfiles/leeds.json`; Leeds' environment
-settings (`appsettings.DEV.json`, `appsettings.TEST.json`, `appsettings.PROD.json`) point at it. It was generated from Leeds' spreadsheet *Access Control -
-MASTER.xlsx*:
+settings (`appsettings.DEV.json`, `appsettings.TEST.json`, `appsettings.PROD.json`) point at it.
+
+Beside it, `leeds.jsonc` is the same document with comments for the people who maintain it: every
+field is marked as a **key** written into preserved METS (never changed once used), **free text**
+(change whenever you like), an EMu **mapping**, a setting that takes effect **on save** (its result
+is written into METS, so existing content changes only when re-saved), or an **internal** link
+between parts of the file. The API never reads it. A test fails unless the two hold the same data,
+so make every change to both.
+
+It was generated from Leeds' spreadsheet *Access Control - MASTER.xlsx*:
 
 | From the spreadsheet | Becomes |
 |---|---|
@@ -334,6 +346,8 @@ the `requiredStatement` label (`Rights`) and
 the type names (`copyright statement`, `tier`) are our choices.
 
 ## Changing a profile that is already in use
+
+For Leeds, `leeds.jsonc` says field by field which of these applies.
 
 - **Adding or relabelling** restriction values, statements, categories or IIIF text is safe.
   Labels and text are presentation only; a value that no longer exists still reads back and still

@@ -25,6 +25,16 @@ public class SearchModel(IMediator mediator) : PageModel
     [BindProperty(SupportsGet=true)]
     public PagerValues? FedoraPagerValues { get; set; }
 
+    /// <summary>
+    /// Whether the tabs show their counts: when any search found something, or when the identity service
+    /// didn't answer, so the Identifier tab's "?" is seen even if nothing else matched (issue #589).
+    /// </summary>
+    public static bool ShowCounts(SearchCollection? results) =>
+        results?.DepositSearch?.Total is not null ||
+        results?.FedoraSearch?.Total is not null ||
+        results?.Identifier is not null ||
+        results?.IdentifierError is not null;
+
     private void UpdatePageValues()
     {
         var depositIndex = 1;

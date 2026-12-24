@@ -178,11 +178,15 @@ public sealed class Fedora651Fixture() : FedoraFixture(Image651)
         "fcrepo/fcrepo:6.5.1-tomcat9@sha256:7f8295177edac4eb5d4599a371335d7cab647bf2309aa7528734b6c13990c19e";
 }
 
-/// <summary>The upgrade candidate (RFC 010 section 7, ULIIIFCSS-45).</summary>
+/// <summary>
+/// The upgrade target (RFC 010 section 7, ULIIIFCSS-45, #452): Fedora 7.x, now 7.1.0. Not 7.0.0, whose
+/// release can't commit a binary over 8 MiB to S3 (fcrepo/fcrepo#2359). The "700" names are kept for
+/// the 7.x line rather than renamed with each release.
+/// </summary>
 public sealed class Fedora700Fixture() : FedoraFixture(Image700)
 {
     public const string Image700 =
-        "fcrepo/fcrepo:7.0.0-tomcat10@sha256:9f52cfa0ef2dc0f3171e4df9d34d7f12b6352af293fc4f85f9aef34900188b62";
+        "fcrepo/fcrepo:7.1.0-tomcat10@sha256:fcf0ed1380b9f45975c15faea6cd405871ebe6501366db6b87032f4d2ebdbadd";
 }
 
 [CollectionDefinition(Name)]
@@ -192,7 +196,7 @@ public class Fedora651Collection : ICollectionFixture<Fedora651Fixture>
 }
 
 /// <summary>
-/// Fedora 7.0.0. Its tests run in CI alongside 6.5.1's (#452). 7.0.0 compacts JSON-LD with prefixes
+/// Fedora 7.x, now 7.1.0. Its tests run in CI alongside 6.5.1's (#452). 7.x compacts JSON-LD with prefixes
 /// only ("premis:hasMessageDigest": {"@id": ...}, "ldp:contains") where 6.5.1 used term definitions
 /// ("hasMessageDigest": "...", "contains"), even with the compacted profile we ask for, and doesn't
 /// put the asked-for resource first in @graph. FedoraClient reads both through
@@ -202,5 +206,5 @@ public class Fedora651Collection : ICollectionFixture<Fedora651Fixture>
 [CollectionDefinition(Name)]
 public class Fedora700Collection : ICollectionFixture<Fedora700Fixture>
 {
-    public const string Name = "Fedora 7.0.0";
+    public const string Name = "Fedora 7.x";
 }

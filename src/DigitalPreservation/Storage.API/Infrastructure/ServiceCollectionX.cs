@@ -67,6 +67,9 @@ public static class ServiceCollectionX
             .Validate(o => o.HeartbeatIntervalIsSafelyBelowWindow(),
                 "ImportJobs:HeartbeatIntervalSeconds must be smaller than ImportJobs:HeartbeatWindowMinutes " +
                 "x 60 seconds, or a live job's own heartbeat gaps could be mistaken for abandonment.")
+            .Validate(o => o.ConcurrencyIsSafelyConfigured(),
+                "ImportJobs: MaxConcurrentJobs must be at least 1, and above 1 needs StagingBudgetBytes (issue #446); " +
+                "StagingBudgetBytes, if set, must be positive; StagingWaitDelaySeconds must be 1 to 900.")
             .ValidateOnStart();
 
         return services;
