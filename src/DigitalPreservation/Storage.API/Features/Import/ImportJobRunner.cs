@@ -225,11 +225,22 @@ public class ImportJobRunner(
     }
 
     /// <summary>
-    /// The job itself may have failed at this point, but the result is still a success: what version
-    /// are we now on? This may be unchanged if the job itself failed.
+    /// Records the version a job that reported Completed produced, once S3 and Fedora agree on it and
+    /// it has moved. If that can't be shown, the job becomes CompletedWithErrors instead.
+    ///
+    /// A job that ends CompletedWithErrors has no NewVersion (issue #584): NewVersion is the version the
+    /// job caused to be produced, and the Preservation API copies it to the Deposit. A failed job comes
+    /// here too, because ExecuteImportJobHandler's FailEarly returns a Result-level success. It already
+    /// carries its own error, and the group's current version isn't its doing, so there's nothing to read.
     /// </summary>
     private async Task RecordNewVersion(string jobIdentifier, ImportJobResult jobResult)
     {
+        if (jobResult.Status != ImportJobStates.Completed)
+        {
+            logger.LogInformation("Import job {JobIdentifier} ended {Status}, so it has no new version", jobIdentifier, jobResult.Status);
+            return;
+        }
+
         var pathUnderRoot = jobResult.ArchivalGroup.GetPathUnderRoot();
         if (!SafeRepositoryPath.IsRepositoryPath(pathUnderRoot, out var reason))
         {
@@ -255,7 +266,7 @@ public class ImportJobRunner(
         var typeResult = await fedoraClient.GetResourceType(pathUnderRoot);
         if (typeResult.Failure)
         {
-            logger.LogError("Unable to obtain saved Archival Group (maybe because of a failed create): {CodeAndMessage}", typeResult.CodeAndMessage());
+            logger.LogError("Unable to obtain saved Archival Group: {CodeAndMessage}", typeResult.CodeAndMessage());
             RecordVersionCouldNotBeEstablished(jobResult, typeResult.CodeAndMessage());
             return;
         }
@@ -273,14 +284,13 @@ public class ImportJobRunner(
             RecordVersionCouldNotBeEstablished(jobResult, $"its OCFL version could not be read ({versionResult.CodeAndMessage()})");
             return;
         }
-        jobResult.NewVersion = versionResult.Value.OcflVersion;
-        logger.LogInformation("Import Job new version is {NewVersion} for {JobResultId}", jobResult.NewVersion, jobResult.Id);
+        var newVersion = versionResult.Value.OcflVersion;
 
-        var fedoraBehind = await FedoraVersionDisagreement(pathUnderRoot, jobResult.NewVersion);
+        var fedoraBehind = await FedoraVersionDisagreement(pathUnderRoot, newVersion);
         if (fedoraBehind != null)
         {
-            logger.LogError("OCFL shows {NewVersion} for {PathUnderRoot}, but {Disagreement}", jobResult.NewVersion, pathUnderRoot, fedoraBehind);
-            RecordVersionCouldNotBeEstablished(jobResult, $"OCFL shows {jobResult.NewVersion}, but {fedoraBehind}");
+            logger.LogError("OCFL shows {NewVersion} for {PathUnderRoot}, but {Disagreement}", newVersion, pathUnderRoot, fedoraBehind);
+            RecordVersionCouldNotBeEstablished(jobResult, $"OCFL shows {newVersion}, but {fedoraBehind}");
             return;
         }
 
@@ -289,20 +299,18 @@ public class ImportJobRunner(
         // this is the same check issue #350's commit-outcome verification makes, applied
         // here too so a job that reports success without this check ever running (the
         // executor's own verification only runs when the monitor had to cancel the commit
-        // PUT) still gets caught if the version genuinely never moved. Gated to a job that
-        // itself reported Completed (issue #383 review point 4): ExecuteImportJobHandler's
-        // FailEarly returns a Result-level success (so RecordNewVersion still runs and still
-        // records NewVersion) even for a rolled-back failure, whose Status is already
-        // CompletedWithErrors - without this gate, every such failure also got a second,
-        // misleading "reported success, but..." error appended on top of its real one.
-        if (jobResult.Status == ImportJobStates.Completed
-            && jobResult.SourceVersion.HasText() && jobResult.NewVersion == jobResult.SourceVersion)
+        // PUT) still gets caught if the version genuinely never moved.
+        if (jobResult.SourceVersion.HasText() && newVersion == jobResult.SourceVersion)
         {
             const string message = "Import job reported success, but the Archival Group's version did not change";
-            logger.LogError("{Message}: {JobResultId}, version {Version}", message, jobResult.Id, jobResult.NewVersion);
+            logger.LogError("{Message}: {JobResultId}, version {Version}", message, jobResult.Id, newVersion);
             jobResult.Errors = [.. jobResult.Errors ?? [], new Error { Message = message }];
             jobResult.Status = ImportJobStates.CompletedWithErrors;
+            return;
         }
+
+        jobResult.NewVersion = newVersion;
+        logger.LogInformation("Import Job new version is {NewVersion} for {JobResultId}", newVersion, jobResult.Id);
     }
 
     /// <summary>
@@ -329,16 +337,11 @@ public class ImportJobRunner(
     /// The job reported success, but its new version could not even be established - the group
     /// could not be read back at all. That must not stand as a silent success (issue #350): record
     /// it as an error on the result, the same as a job that fails any other way.
-    /// Only for a job that itself reported Completed, as with the "version did not change" check
-    /// above (#383): a failed job already carries its real error, and a failed create has no group
-    /// to read back, so this would add a second, misleading "reported success" error (#571).
+    /// Only reached for a job that itself reported Completed: a failed job already carries its real
+    /// error, and must not get a second, misleading "reported success" one (#383, #571).
     /// </summary>
     private static void RecordVersionCouldNotBeEstablished(ImportJobResult jobResult, string? reason)
     {
-        if (jobResult.Status != ImportJobStates.Completed)
-        {
-            return;
-        }
         var message = $"Import job reported success, but its new version could not be established: {reason}";
         jobResult.Errors = [.. jobResult.Errors ?? [], new Error { Message = message }];
         jobResult.Status = ImportJobStates.CompletedWithErrors;

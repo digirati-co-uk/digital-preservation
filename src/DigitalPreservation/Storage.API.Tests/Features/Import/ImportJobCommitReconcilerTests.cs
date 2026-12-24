@@ -162,7 +162,7 @@ public class ImportJobCommitReconcilerTests
         await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
 
         saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
-        saved.NewVersion.Should().Be("v1");
+        saved.NewVersion.Should().BeNull("the job produced no version (issue #584)");
         saved.Errors!.Last().Message.Should().Contain("did not happen");
     }
 
@@ -179,8 +179,8 @@ public class ImportJobCommitReconcilerTests
         await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
 
         saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
-        saved.NewVersion.Should().Be("v2", "the version exists in OCFL, even though Fedora doesn't have it");
-        saved.Errors!.Last().Message.Should().Contain("cc/thing/objects/a.txt").And.Contain("wedged-archival-group.md");
+        saved.NewVersion.Should().BeNull("a job that ends completedWithErrors has no new version (issue #584)");
+        saved.Errors!.Last().Message.Should().Contain("cc/thing/objects/a.txt").And.Contain("S3 shows version v2").And.Contain("wedged-archival-group.md");
     }
 
     [Fact]
@@ -260,8 +260,9 @@ public class ImportJobCommitReconcilerTests
         await CreateReconciler().ReconcileStaleCommits(CancellationToken.None);
 
         saved!.Status.Should().Be(ImportJobStates.CompletedWithErrors);
-        saved.NewVersion.Should().Be("v2");
+        saved.NewVersion.Should().BeNull("a job that ends completedWithErrors has no new version (issue #584)");
         saved.Errors!.Last().Message.Should().Contain("Fedora couldn't be read")
+            .And.Contain("S3 shows version v2", "the message is what says the version exists")
             .And.Contain("wedged-archival-group.md")
             .And.NotContain("did not happen");
     }

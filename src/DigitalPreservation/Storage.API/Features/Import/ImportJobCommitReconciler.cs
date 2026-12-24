@@ -151,8 +151,7 @@ public class ImportJobCommitReconciler(
         {
             CommitVerification.Confirmed => Completed(result, verification.NewVersion),
             CommitVerification.FedoraDisagrees => Failed(result,
-                "The importer stopped during the commit, and Fedora finished it, but Fedora and S3 disagree: " + verification.Message,
-                verification.NewVersion),
+                "The importer stopped during the commit, and Fedora finished it, but Fedora and S3 disagree: " + verification.Message),
             CommitVerification.ConfirmedNotCommitted => Failed(result,
                 "The importer stopped during the commit, and the commit did not happen: the Archival Group's version didn't change. " +
                 CommitOutcomeVerifier.NotCommittedRunbookPointer(job.ImportJob.IsUpdate)),
@@ -172,10 +171,14 @@ public class ImportJobCommitReconciler(
         return result;
     }
 
-    private static ImportJobResult Failed(ImportJobResult result, string message, string? newVersion = null)
+    /// <summary>
+    /// A failed job has no NewVersion (issue #584). When S3 has a version that Fedora doesn't, the
+    /// message names it.
+    /// </summary>
+    private static ImportJobResult Failed(ImportJobResult result, string message)
     {
         result.Status = ImportJobStates.CompletedWithErrors;
-        result.NewVersion = newVersion ?? result.SourceVersion;
+        result.NewVersion = null;
         result.DateFinished = DateTime.UtcNow;
         result.LastModified = result.DateFinished.Value;
         result.Errors = [.. result.Errors ?? [], new Error { Message = message }];
