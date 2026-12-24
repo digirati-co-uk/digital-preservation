@@ -270,14 +270,12 @@ public class MetadataReader : IMetadataReader
     private void AddVirusScanMetadata(List<File> objectsFiles, string infectedFilesCommonParent, string siegfriedFilesCommonParent, string source,
         DateTime timestamp, string virusDefinition)
     {
-        var infectedLocalPaths = new List<string>();
+        var scannedPaths = objectsFiles.Select(file => file.Filename).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var infectedLocalPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in infectedFiles)
         {
-            var localPath = file.Filepath.RemoveStart(infectedFilesCommonParent).RemoveStart("/"); // check this!
-            if (localPath != null)
-            {
-                infectedLocalPaths.Add(localPath);
-            }
+            var localPath = LocalPathOfDetection(file.Filepath, scannedPaths, infectedFilesCommonParent, siegfriedFilesCommonParent);
+            infectedLocalPaths.Add(localPath);
 
             // A size-limit skip is reported as a "hit" the same as a real detection (clamdscan has
             // no separate outcome for it), so without this check it would be recorded as infected -
@@ -287,7 +285,7 @@ public class MetadataReader : IMetadataReader
             // verbatim (see ReadInfectedFilePaths) for the real-detection case.
             var exceedsLimit = file.VirusFound.TrimStart().StartsWith(LimitsExceededPrefix, StringComparison.Ordinal);
 
-            var metadataList = GetMetadataList(localPath!);
+            var metadataList = GetMetadataList(localPath);
             metadataList.Add(new VirusScanMetadata
             {
                 Source = source,
@@ -299,22 +297,18 @@ public class MetadataReader : IMetadataReader
             });
         }
 
+        var errors = clamErrors.Select(e => WithScannedPath(e, scannedPaths)).ToList();
         foreach (var filename in objectsFiles.Select(file => file.Filename))
         {
-            var alreadyVirusScanMetadata = false;
-            if (infectedLocalPaths.Count > 0)
-            {
-                alreadyVirusScanMetadata = infectedLocalPaths.Any(s => filename != null && filename.Contains(s));
-            }
-
-            if (alreadyVirusScanMetadata)
-                continue;
-
             var localPath = filename.RemoveStart(siegfriedFilesCommonParent).RemoveStart("/"); // check this!
+
+            // The whole path, not part of it: an infected a.exe says nothing about a.exe.bak (issue #556).
+            if (localPath != null && infectedLocalPaths.Contains(localPath))
+                continue;
 
             // A file ClamAV couldn't reach - itself, or a folder it is in - was not scanned: neither
             // clean nor infected (issue #507). Matched on the absolute paths both tools report.
-            var error = clamErrors.FirstOrDefault(e => filename != null && IsAtOrUnder(filename, e.Path));
+            var error = errors.FirstOrDefault(e => filename != null && IsAtOrUnder(filename, e.Path));
 
             var metadataList = GetMetadataList(localPath!);
             metadataList.Add(new VirusScanMetadata
@@ -327,6 +321,59 @@ public class MetadataReader : IMetadataReader
                 VirusDefinition = virusDefinition
             });
         }
+    }
+
+    /// <summary>
+    /// The path, within the deposit, of a file ClamAV reported. It has to be the path the same file has
+    /// in Siegfried's output: the files not reported are recorded as clean, so a detection put on any
+    /// other path would leave the infected file recorded as clean (issue #556).
+    /// </summary>
+    private string LocalPathOfDetection(string path, HashSet<string> scannedPaths, string infectedFilesCommonParent,
+        string siegfriedFilesCommonParent)
+    {
+        if (scannedPaths.Contains(path))
+        {
+            return path.RemoveStart(siegfriedFilesCommonParent).RemoveStart("/")!;
+        }
+
+        // The two tools can have been run from different places. Then the file is the one whose path
+        // within the deposit ends the path ClamAV gives; the longest, where more than one does.
+        var sameEnding = scannedPaths
+            .Select(scanned => scanned.RemoveStart(siegfriedFilesCommonParent).RemoveStart("/")!)
+            .Where(local => path == local || path.EndsWith("/" + local, StringComparison.Ordinal))
+            .MaxBy(local => local.Length);
+        if (sameEnding != null)
+        {
+            return sameEnding;
+        }
+
+        if (scannedPaths.Count > 0)
+        {
+            logger?.LogWarning("ClamAV reported {Path} in {Root}, which matches none of the files Siegfried identified",
+                path, rootUri);
+        }
+        return path.RemoveStart(infectedFilesCommonParent).RemoveStart("/")!;
+    }
+
+    /// <summary>
+    /// An error whose path is that of a file, or a folder of files, that was there to scan. Both a file
+    /// name and ClamAV's reason can contain ": ", so the line alone doesn't say where the path ends
+    /// (issue #556). The longest path that fits is used; the error is unchanged if none does.
+    /// </summary>
+    private static ClamError WithScannedPath(ClamError error, HashSet<string> scannedPaths)
+    {
+        var line = $"{error.Path}:{error.Message}";
+        for (var colon = line.LastIndexOf(": ", StringComparison.Ordinal);
+             colon > error.Path.Length;
+             colon = line.LastIndexOf(": ", colon - 1, StringComparison.Ordinal))
+        {
+            var path = line[..colon];
+            if (scannedPaths.Any(scanned => IsAtOrUnder(scanned, path)))
+            {
+                return new ClamError(path, line[(colon + 1)..]);
+            }
+        }
+        return error;
     }
 
     private void AddExifMetadata(string exifFilesCommonParent, string source, DateTime timestamp)
@@ -417,16 +464,22 @@ public class MetadataReader : IMetadataReader
         // what it couldn't scan, and warnings, which are not infections.
         foreach (var fileVirus in result.Hits.Where(line => line.TrimEnd().EndsWith(" FOUND", StringComparison.Ordinal)))
         {
-            var virusStringSplit = fileVirus.Split(':');
+            // The last ": ", because a file or folder name can contain a colon and a signature name
+            // can't contain a space (issue #556).
+            var colon = fileVirus.LastIndexOf(": ", StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                continue;
+            }
             model.Add(new VirusModel
             {
-                Filepath = virusStringSplit[0],
+                Filepath = fileVirus[..colon],
                 // NOT trimmed: this is the stored value, and it already carries a leading space
                 // today for a genuine detection (clamdscan's "<path>: <signature> FOUND" format) -
                 // the e2e suite asserts that exact string, and CombinedFile compares it against
                 // what's already in METS for files pipelined before this change. Trim only where
                 // it's being checked (AddVirusScanMetadata), not where it's stored.
-                VirusFound = virusStringSplit[1]
+                VirusFound = fileVirus[(colon + 1)..]
             });
         }
         return model;
